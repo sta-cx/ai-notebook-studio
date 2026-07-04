@@ -1,0 +1,100 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+import { useParams, useRouter } from 'next/navigation';
+import type { ArticleRow } from '@/lib/db/types';
+import { apiGet, apiPatch, ApiClientError } from '@/lib/client/api';
+import { ArticleEditor, type ArticlePatchValues } from '@/components/article-editor';
+import { VariantPanel } from '@/components/variant-panel';
+import { Button } from '@/components/ui/button';
+
+export default function ArticleDetailPage() {
+  const params = useParams<{ id: string }>();
+  const id = params?.id;
+  const router = useRouter();
+  const [article, setArticle] = useState<ArticleRow | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    if (!id) return;
+    setLoading(true);
+    setError(null);
+    try {
+      setArticle(await apiGet<ArticleRow>(`/api/articles/${id}`));
+    } catch (e) {
+      setError(e instanceof ApiClientError ? e.message : '加载失败');
+      setArticle(null);
+    } finally {
+      setLoading(false);
+    }
+  }, [id]);
+
+  useEffect(() => {
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) void load();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [load]);
+
+  const onSave = async (patch: ArticlePatchValues) => {
+    if (!id) return;
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const updated = await apiPatch<ArticleRow>(`/api/articles/${id}`, patch);
+      setArticle(updated);
+      setNotice('已保存');
+    } catch (e) {
+      setError(e instanceof ApiClientError ? e.message : '保存失败');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const onExport = () => {
+    if (!id) return;
+    const a = document.createElement('a');
+    a.href = `/api/articles/${id}/export?format=md`;
+    a.download = `article-${id}.md`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between">
+        <Button variant="ghost" size="sm" onClick={() => router.push('/articles')}>
+          ← 内容库
+        </Button>
+        {notice && <span className="text-sm text-muted-foreground">{notice}</span>}
+      </div>
+
+      {error && <p className="text-sm text-destructive">{error}</p>}
+
+      {loading ? (
+        <p className="text-sm text-muted-foreground">加载中…</p>
+      ) : article ? (
+        <div className="space-y-4">
+          <ArticleEditor
+            key={`${article.id}:${article.updated_at}`}
+            article={article}
+            saving={saving}
+            onSave={onSave}
+            onExport={onExport}
+          />
+          <VariantPanel articleId={article.id} />
+        </div>
+      ) : (
+        !error && <p className="text-sm text-muted-foreground">文章不存在。</p>
+      )}
+    </div>
+  );
+}

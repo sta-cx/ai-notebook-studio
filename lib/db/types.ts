@@ -1,0 +1,73 @@
+// DB 行类型 —— 与 03-Database.sql 的表结构对应（原生 pg，无 ORM）
+
+export interface TopicRow {
+  id: number;
+  title: string;
+  summary: string | null;
+  raw_content: string | null;
+  source: string | null;
+  url: string | null;
+  score: number;
+  recommended_columns: { columnId: number; score: number }[] | null;
+  status: 'new' | 'used' | 'ignored';
+  publish_time: string | null; // ISO
+  created_at: string;
+}
+
+export interface ColumnRow {
+  id: number;
+  name: string;
+  description: string | null;
+  audience: string | null;
+  article_length: number | null;
+  style_prompt: string | null;
+  prompt_template: string | null;
+  created_at: string;
+}
+
+export interface ArticleRow {
+  id: number;
+  topic_id: number | null;
+  column_id: number | null;
+  title: string;
+  summary: string | null;
+  content: string | null;
+  keywords: string | null;
+  cover_suggestion: string | null;
+  tags: string[] | null;
+  type: string | null; // 日报|深度|教程|观点|测评|周报
+  status: 'draft' | 'published' | 'archived';
+  is_favorite: boolean;
+  article_type?: string | null;
+  metadata?: Record<string, unknown> | null;
+  publish_status?: 'unpublished' | 'draft' | 'published' | null;
+  wechat_media_id?: string | null;
+  wechat_draft_url?: string | null;
+  published_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RssSourceRow {
+  id: number;
+  name: string;
+  url: string;
+  enabled: boolean;
+}
+
+export interface AppConfigRow {
+  key: string;
+  value: string | null;
+  updated_at: string; // ISO
+}
+
+export interface ArticleVariantRow {
+  id: number;
+  article_id: number;
+  platform: string;
+  title: string;
+  summary: string | null;
+  content: string | null;
+  created_at: string; // ISO
+  updated_at: string; // ISO
+}

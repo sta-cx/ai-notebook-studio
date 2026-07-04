@@ -1,0 +1,121 @@
+-- AI Notebook Studio 数据库 DDL（PostgreSQL）
+-- MVP 核心四模块：热点中心 / 栏目管理 / 文章生成 / 内容库
+-- 风格记忆表（pgvector）移至 V0.2，本期不建。
+
+-- 热点表
+CREATE TABLE topic (
+  id BIGSERIAL PRIMARY KEY,
+  title VARCHAR(500) NOT NULL,
+  summary TEXT,
+  raw_content TEXT,                       -- 采集原文
+  source VARCHAR(200),
+  url TEXT,                               -- 原文链接
+  score INT DEFAULT 0,                    -- 热度评分 0-100
+  recommended_columns JSONB,             -- 分类结果 [{columnId, score}]
+  status VARCHAR(20) DEFAULT 'new',       -- new | used | ignored
+  publish_time TIMESTAMP,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX idx_topic_score_time ON topic (score DESC, publish_time DESC);
+CREATE INDEX idx_topic_status ON topic (status);
+
+-- 栏目配置表
+CREATE TABLE column_config (
+  id BIGSERIAL PRIMARY KEY,
+  name VARCHAR(100) NOT NULL,
+  description TEXT,
+  audience VARCHAR(200),
+  article_length INT,                     -- 目标字数
+  style_prompt TEXT,
+  prompt_template TEXT,                   -- 栏目专属生成模板
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 文章表
+CREATE TABLE article (
+  id BIGSERIAL PRIMARY KEY,
+  topic_id BIGINT REFERENCES topic(id),
+  column_id BIGINT REFERENCES column_config(id),
+  title VARCHAR(500) NOT NULL,
+  summary TEXT,
+  content TEXT,
+  keywords TEXT,                          -- 逗号分隔或 JSON
+  cover_suggestion TEXT,                  -- 配图建议
+  tags TEXT[],                            -- 标签搜索（GIN 索引）
+  type VARCHAR(30),                       -- 日报|深度|教程|观点|测评|周报
+  status VARCHAR(20) DEFAULT 'draft',     -- draft | published | archived
+  is_favorite BOOLEAN DEFAULT FALSE,      -- 「收藏」横切标记
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX idx_article_status ON article (status);
+CREATE INDEX idx_article_column ON article (column_id);
+CREATE INDEX idx_article_tags ON article USING GIN (tags);
+
+-- RSS 源表
+CREATE TABLE rss_source (
+  id BIGSERIAL PRIMARY KEY,
+  name VARCHAR(100) NOT NULL,
+  url TEXT NOT NULL,
+  enabled BOOLEAN DEFAULT TRUE
+);
+
+-- 应用配置表（Settings 页可写配置：AI 网关/key/模型、cron 计划）
+CREATE TABLE IF NOT EXISTS app_config (
+  key         VARCHAR(64) PRIMARY KEY,
+  value       TEXT,
+  updated_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 文章平台改写版本（子版本，挂在源文章下；源文章删除级联）
+CREATE TABLE IF NOT EXISTS article_variant (
+  id BIGSERIAL PRIMARY KEY,
+  article_id BIGINT NOT NULL REFERENCES article(id) ON DELETE CASCADE,
+  platform VARCHAR(30) NOT NULL,        -- wechat | (future: xhs/zhihu/juejin)
+  title VARCHAR(500) NOT NULL,
+  summary TEXT,
+  content TEXT,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_variant_article ON article_variant(article_id);
+
+-- 数据库扩展（Task 1）：新增字段支持日报功能
+ALTER TABLE article ADD COLUMN IF NOT EXISTS article_type VARCHAR(50);
+ALTER TABLE article ADD COLUMN IF NOT EXISTS metadata JSONB DEFAULT '{}'::jsonb;
+ALTER TABLE article ADD COLUMN IF NOT EXISTS publish_status VARCHAR(20);
+ALTER TABLE article ADD COLUMN IF NOT EXISTS wechat_media_id VARCHAR(64);
+ALTER TABLE article ADD COLUMN IF NOT EXISTS wechat_draft_url TEXT;
+ALTER TABLE article ADD COLUMN IF NOT EXISTS published_at TIMESTAMP;
+
+-- 添加注释
+COMMENT ON COLUMN article.article_type IS '文章类型：daily-report, tutorial, deep-note';
+COMMENT ON COLUMN article.metadata IS '扩展元信息，JSON 格式';
+COMMENT ON COLUMN article.publish_status IS '发布状态：unpublished(未发布) | draft(草稿箱) | published(已发布)';
+COMMENT ON COLUMN article.wechat_media_id IS '微信草稿 media_id';
+COMMENT ON COLUMN article.wechat_draft_url IS '微信草稿箱链接';
+COMMENT ON COLUMN article.published_at IS '实际发布时间';
+
+CREATE TABLE IF NOT EXISTS publish_config (
+  id SERIAL PRIMARY KEY,
+  platform VARCHAR(20) NOT NULL UNIQUE,
+  app_id VARCHAR(64),
+  app_secret VARCHAR(128),
+  author VARCHAR(50),
+  enabled BOOLEAN DEFAULT TRUE,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS publish_history (
+  id BIGSERIAL PRIMARY KEY,
+  article_id BIGINT NOT NULL REFERENCES article(id) ON DELETE CASCADE,
+  platform VARCHAR(20) NOT NULL,
+  status VARCHAR(20) NOT NULL,
+  media_id VARCHAR(64),
+  error_message TEXT,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_publish_history_article ON publish_history(article_id);
+CREATE INDEX IF NOT EXISTS idx_publish_history_platform ON publish_history(platform, created_at DESC);

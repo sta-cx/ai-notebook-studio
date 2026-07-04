@@ -1,0 +1,18 @@
+# 显式钉死项目名，使 compose 项目身份不依赖目录名（迁移改路径后曾导致容器名冲突）。
+name: ai-notebook-studio
+
+services:
+  db:
+    image: postgres:16
+    container_name: ai-notebook-pg
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: ai_notebook
+    ports:
+      - "5432:5432"
+    volumes:
+      - ai_notebook_pgdata:/var/lib/postgresql/data
+
+volumes:
+  ai_notebook_pgdata:
