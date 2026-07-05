@@ -134,7 +134,25 @@ CREATE TABLE IF NOT EXISTS daily_report_run (
   metadata JSONB DEFAULT '{}'::jsonb,
   started_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   finished_at TIMESTAMP,
-  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT daily_report_run_status_check
+    CHECK (status IN ('running', 'completed', 'failed')),
+  CONSTRAINT daily_report_run_current_step_check
+    CHECK (
+      current_step IS NULL OR current_step IN (
+        'collecting',
+        'deduping',
+        'researching',
+        'extracting-images',
+        'writing',
+        'optimizing',
+        'saving'
+      )
+    ),
+  CONSTRAINT daily_report_run_progress_current_check
+    CHECK (progress_current IS NULL OR progress_current >= 0),
+  CONSTRAINT daily_report_run_progress_total_check
+    CHECK (progress_total IS NULL OR progress_total >= 0)
 );
 
 CREATE INDEX IF NOT EXISTS idx_daily_report_run_source_date

@@ -70,7 +70,7 @@ export async function updateDailyReportRunProgress(
          progress_current = $4,
          progress_total = $5,
          updated_at = CURRENT_TIMESTAMP
-     WHERE id = $1
+     WHERE id = $1 AND status = 'running'
      RETURNING ${SELECT_COLUMNS}`,
     [id, patch.step, patch.message, patch.current ?? null, patch.total ?? null],
   );
@@ -92,7 +92,7 @@ export async function completeDailyReportRun(
          metadata = $4,
          finished_at = CURRENT_TIMESTAMP,
          updated_at = CURRENT_TIMESTAMP
-     WHERE id = $1
+     WHERE id = $1 AND status = 'running'
      RETURNING ${SELECT_COLUMNS}`,
     [id, input.message, input.articleId, JSON.stringify(input.metadata)],
   );
@@ -111,7 +111,7 @@ export async function failDailyReportRun(
          error_message = $4,
          finished_at = CURRENT_TIMESTAMP,
          updated_at = CURRENT_TIMESTAMP
-     WHERE id = $1
+     WHERE id = $1 AND status = 'running'
      RETURNING ${SELECT_COLUMNS}`,
     [id, input.message, input.errorCode, input.errorMessage],
   );
