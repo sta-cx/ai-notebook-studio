@@ -1,16 +1,22 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { DailyReportAgent } from '@/lib/agents/dailyReport';
 import { isValidDailyReportDate, resolveDailyReportDate } from '@/lib/agents/dailyReportDate';
+import { runDailyReportJob } from '@/lib/agents/dailyReportJob';
 import { getProvider, AiProviderError } from '@/lib/ai';
 import { createDailyReport } from '@/lib/db/articles';
+import {
+  completeDailyReportRun,
+  createDailyReportRun,
+  failDailyReportRun,
+  updateDailyReportRunProgress,
+} from '@/lib/db/dailyReportRuns';
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
+    const body = await req.json().catch(() => ({}));
     const { date } = body as { date?: string };
     const targetDate = resolveDailyReportDate(date);
 
-    // 校验日期格式
     if (!isValidDailyReportDate(targetDate)) {
       return NextResponse.json(
         {
@@ -19,38 +25,39 @@ export async function POST(req: NextRequest) {
             message: `Invalid date format: ${targetDate}. Expected YYYY-MM-DD.`,
           },
         },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
-    // 生成日报
     const aiProvider = getProvider();
     const agent = new DailyReportAgent(aiProvider);
-    const result = await agent.generate(targetDate);
-
-    // 保存到数据库
-    const articleId = await createDailyReport({
-      title: result.title,
-      content: result.content,
-      metadata: result.metadata,
+    const complete = await runDailyReportJob(targetDate, {
+      createRun: createDailyReportRun,
+      updateRunProgress: updateDailyReportRunProgress,
+      completeRun: completeDailyReportRun,
+      failRun: failDailyReportRun,
+      generate: (sourceDate, onProgress) =>
+        agent.generate(sourceDate, {
+          onProgress,
+        }),
+      saveDailyReport: (result) =>
+        createDailyReport({
+          title: result.title,
+          content: result.content,
+          metadata: result.metadata,
+        }),
     });
 
     return NextResponse.json(
       {
-        data: {
-          articleId,
-          title: result.title,
-          content: result.content,
-          metadata: result.metadata,
-        },
+        data: complete,
       },
-      { status: 201 }
+      { status: 201 },
     );
   } catch (error: unknown) {
     console.error('生成 AI 日报失败:', error);
     const message = error instanceof Error ? error.message : '生成失败';
 
-    // AI Provider 错误映射
     if (error instanceof AiProviderError) {
       return NextResponse.json(
         {
@@ -59,7 +66,7 @@ export async function POST(req: NextRequest) {
             message: message || 'AI 服务调用失败',
           },
         },
-        { status: 502 }
+        { status: 502 },
       );
     }
 
@@ -70,7 +77,7 @@ export async function POST(req: NextRequest) {
           message,
         },
       },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }

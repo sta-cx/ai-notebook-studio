@@ -1,13 +1,15 @@
 import type { NextRequest } from 'next/server';
-import { DailyReportAgent, type DailyReportProgress } from '@/lib/agents/dailyReport';
+import { DailyReportAgent } from '@/lib/agents/dailyReport';
 import { isValidDailyReportDate, resolveDailyReportDate } from '@/lib/agents/dailyReportDate';
-import { getProvider, AiProviderError } from '@/lib/ai';
+import { runDailyReportJob, type DailyReportJobEvent } from '@/lib/agents/dailyReportJob';
+import { getProvider } from '@/lib/ai';
 import { createDailyReport } from '@/lib/db/articles';
-
-type StreamEvent =
-  | { event: 'progress'; data: DailyReportProgress }
-  | { event: 'complete'; data: { articleId: number; title: string; metadata: Record<string, unknown> } }
-  | { event: 'fail'; data: { code: string; message: string } };
+import {
+  completeDailyReportRun,
+  createDailyReportRun,
+  failDailyReportRun,
+  updateDailyReportRunProgress,
+} from '@/lib/db/dailyReportRuns';
 
 const encoder = new TextEncoder();
 
@@ -28,7 +30,7 @@ export async function GET(req: NextRequest): Promise<Response> {
 
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
-      const send = (event: StreamEvent) => {
+      const send = (event: DailyReportJobEvent) => {
         controller.enqueue(
           encoder.encode(`event: ${event.event}\ndata: ${JSON.stringify(event.data)}\n\n`),
         );
@@ -36,51 +38,27 @@ export async function GET(req: NextRequest): Promise<Response> {
 
       void (async () => {
         try {
-          send({
-            event: 'progress',
-            data: {
-              step: 'collecting',
-              message: `准备生成 ${targetDate} 的 AI 日报`,
-            },
-          });
-
           const aiProvider = getProvider();
           const agent = new DailyReportAgent(aiProvider);
-          const result = await agent.generate(targetDate, {
-            onProgress: (progress) => send({ event: 'progress', data: progress }),
-          });
-
-          send({
-            event: 'progress',
-            data: {
-              step: 'saving',
-              message: '正在保存日报草稿',
-            },
-          });
-
-          const articleId = await createDailyReport({
-            title: result.title,
-            content: result.content,
-            metadata: result.metadata,
-          });
-
-          send({
-            event: 'complete',
-            data: {
-              articleId,
-              title: result.title,
-              metadata: result.metadata,
-            },
+          await runDailyReportJob(targetDate, {
+            createRun: createDailyReportRun,
+            updateRunProgress: updateDailyReportRunProgress,
+            completeRun: completeDailyReportRun,
+            failRun: failDailyReportRun,
+            generate: (sourceDate, onProgress) =>
+              agent.generate(sourceDate, {
+                onProgress,
+              }),
+            saveDailyReport: (result) =>
+              createDailyReport({
+                title: result.title,
+                content: result.content,
+                metadata: result.metadata,
+              }),
+            onEvent: send,
           });
         } catch (error) {
           console.error('生成 AI 日报失败:', error);
-          send({
-            event: 'fail',
-            data: {
-              code: error instanceof AiProviderError ? 'AI_PROVIDER_ERROR' : 'INTERNAL_ERROR',
-              message: error instanceof Error ? error.message : '生成失败',
-            },
-          });
         } finally {
           controller.close();
         }
