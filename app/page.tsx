@@ -2,13 +2,11 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import type { TopicRow, ArticleRow, ColumnRow } from '@/lib/db/types';
-import { apiGet, apiPost, ApiClientError } from '@/lib/client/api';
-import { Button } from '@/components/ui/button';
+import { apiGet, ApiClientError } from '@/lib/client/api';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
-import { DailyReportButton } from '@/components/daily-report-button';
+import { DailyReportControl } from '@/components/daily-report-control';
 
 interface ListResp<T> {
   items: T[];
@@ -22,14 +20,10 @@ const STATUS_LABEL: Record<string, string> = {
 };
 
 export default function DashboardPage() {
-  const router = useRouter();
   const [topics, setTopics] = useState<TopicRow[]>([]);
   const [articles, setArticles] = useState<ArticleRow[]>([]);
-  const [columns, setColumns] = useState<ColumnRow[]>([]);
   const [counts, setCounts] = useState({ topics: 0, articles: 0, columns: 0 });
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setError(null);
@@ -41,7 +35,6 @@ export default function DashboardPage() {
       ]);
       setTopics(t.items);
       setArticles(a.items);
-      setColumns(c);
       setCounts({ topics: t.total, articles: a.total, columns: c.length });
     } catch (e) {
       setError(e instanceof ApiClientError ? e.message : '加载失败');
@@ -58,63 +51,16 @@ export default function DashboardPage() {
     };
   }, [load]);
 
-  // 一键生成日报：取最高分热点 + 「AI日报」栏目 → 生成 → 跳详情。无热点先采集。
-  const oneClickDaily = async () => {
-    setBusy(true);
-    setError(null);
-    setNotice(null);
-    try {
-      let top: TopicRow | undefined = topics[0];
-      if (!top) {
-        setNotice('暂无热点，正在采集…');
-        await apiPost('/api/topics/collect', {});
-        const fresh = await apiGet<ListResp<TopicRow>>('/api/topics?pageSize=1');
-        top = fresh.items[0];
-      }
-      if (!top) throw new Error('没有可用热点');
-      const dailyCol = columns.find((c) => c.name === 'AI日报');
-      if (!dailyCol) throw new Error('未找到「AI日报」栏目，请先在栏目管理创建');
-
-      setNotice('正在生成日报…');
-      const article = await apiPost<ArticleRow>('/api/articles/generate', {
-        topicId: top.id,
-        columnId: dailyCol.id,
-        type: '日报',
-      });
-      router.push(`/articles/${article.id}`);
-    } catch (e) {
-      setError(e instanceof ApiClientError ? e.message : (e as Error).message);
-      setNotice(null);
-    } finally {
-      setBusy(false);
-    }
-  };
-
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold">今日概览</h1>
-          <p className="mt-1 text-sm text-muted-foreground">热点发现 → 文章生成 → 内容库</p>
-        </div>
-        <Button onClick={oneClickDaily} disabled={busy}>
-          {busy ? '生成中…' : '一键生成日报'}
-        </Button>
+      <div>
+        <h1 className="text-2xl font-semibold">今日概览</h1>
+        <p className="mt-1 text-sm text-muted-foreground">热点发现 → 文章生成 → 内容库</p>
       </div>
 
       {error && <p className="text-sm text-destructive">{error}</p>}
-      {notice && (
-        <p className="rounded-md bg-secondary px-3 py-2 text-sm text-secondary-foreground">{notice}</p>
-      )}
 
-      {/* 新增：AI 日报生成 */}
-      <div className="rounded-lg border p-6">
-        <h2 className="text-xl font-semibold mb-3">AI 日报</h2>
-        <p className="text-sm text-muted-foreground mb-4">
-          一键生成昨日 AI 资讯汇总（自动采集、调研、配图、去 AI 味）
-        </p>
-        <DailyReportButton />
-      </div>
+      <DailyReportControl />
 
       <div className="grid grid-cols-3 gap-3">
         <StatCard label="热点" value={counts.topics} href="/topics" />
