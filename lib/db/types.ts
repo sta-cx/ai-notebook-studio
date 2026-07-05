@@ -99,3 +99,21 @@ export interface DailyReportRunRow {
   finished_at: string | null;
   updated_at: string;
 }
+
+export type PublishPlatform = 'wechat';
+export type PublishHistoryMode = 'dry_run' | 'publish';
+export type PublishHistoryStatus = 'success' | 'failed';
+
+export interface PublishHistoryRow {
+  id: number;
+  article_id: number;
+  platform: PublishPlatform;
+  mode: PublishHistoryMode;
+  status: PublishHistoryStatus;
+  stage: string | null;
+  media_id: string | null;
+  error_message: string | null;
+  duration_ms: number | null;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
