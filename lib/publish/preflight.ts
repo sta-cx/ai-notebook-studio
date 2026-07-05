@@ -106,7 +106,7 @@ function isFormattedHtml(content: string): boolean {
   return FORMATTED_HTML_RE.test(content) && !looksLikeMarkdown(content);
 }
 
-function needsFormatter(content: string): boolean {
+export function contentNeedsWechatFormatter(content: string): boolean {
   return !isFormattedHtml(content);
 }
 
@@ -130,23 +130,28 @@ function hasDirectCoverImage(value: string | null | undefined): boolean {
   );
 }
 
-function hasProvidedCoverValue(value: string | null | undefined): boolean {
+function hasProvidedCoverValue(value: string | null | undefined): value is string {
   return typeof value === 'string' && value.length > 0;
 }
 
-function hasCoverImage(
-  article: ArticleRow,
-  content: string,
-  coverImageUrl: string | undefined,
-): boolean {
+export function resolveWechatPublishCoverImageUrl(
+  article: Pick<ArticleRow, 'cover_suggestion' | 'content'>,
+  coverImageUrl?: string,
+): string | null {
   if (hasProvidedCoverValue(coverImageUrl)) {
-    return hasDirectCoverImage(coverImageUrl);
+    const cover = coverImageUrl.trim();
+    return hasDirectCoverImage(cover) ? cover : null;
   }
   if (hasProvidedCoverValue(article.cover_suggestion)) {
-    return hasDirectCoverImage(article.cover_suggestion);
+    const cover = article.cover_suggestion.trim();
+    return hasDirectCoverImage(cover) ? cover : null;
   }
-  const htmlImage = HTML_IMAGE_RE.exec(content)?.[1];
-  return hasDirectCoverImage(htmlImage);
+  const htmlImage = HTML_IMAGE_RE.exec(article.content ?? '')?.[1]?.trim();
+  return htmlImage && hasDirectCoverImage(htmlImage) ? htmlImage : null;
+}
+
+function hasCoverImage(article: ArticleRow, coverImageUrl: string | undefined): boolean {
+  return resolveWechatPublishCoverImageUrl(article, coverImageUrl) !== null;
 }
 
 function collectMessages(
@@ -249,7 +254,7 @@ export async function runWechatPublishPreflight(
 
   if (!content) {
     checks.push(check('formatter', '微信排版工具', 'ok', '正文为空，已跳过排版工具检查'));
-  } else if (needsFormatter(content)) {
+  } else if (contentNeedsWechatFormatter(content)) {
     let formatter: FormatterAvailability;
     try {
       formatter = await (deps.checkFormatterAvailable ?? defaultCheckFormatterAvailable)();
@@ -275,7 +280,7 @@ export async function runWechatPublishPreflight(
     checks.push(check('formatter', '微信排版工具', 'ok', '正文已是 HTML，无需本地排版工具'));
   }
 
-  if (hasCoverImage(article, content, deps.coverImageUrl)) {
+  if (hasCoverImage(article, deps.coverImageUrl)) {
     checks.push(check('cover', '封面', 'ok', '已找到可用封面图片'));
   } else if (hasText(config.imageApiKey)) {
     checks.push(
