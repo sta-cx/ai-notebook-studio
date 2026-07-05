@@ -71,3 +71,31 @@ export interface ArticleVariantRow {
   created_at: string; // ISO
   updated_at: string; // ISO
 }
+
+export type DailyReportRunStatus = 'running' | 'completed' | 'failed';
+
+export type DailyReportRunProgressStep =
+  | 'collecting'
+  | 'deduping'
+  | 'researching'
+  | 'extracting-images'
+  | 'writing'
+  | 'optimizing'
+  | 'saving';
+
+export interface DailyReportRunRow {
+  id: number;
+  source_date: string;
+  status: DailyReportRunStatus;
+  current_step: DailyReportRunProgressStep | null;
+  message: string | null;
+  progress_current: number | null;
+  progress_total: number | null;
+  article_id: number | null;
+  error_code: string | null;
+  error_message: string | null;
+  metadata: Record<string, unknown>;
+  started_at: string;
+  finished_at: string | null;
+  updated_at: string;
+}

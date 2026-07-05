@@ -119,3 +119,26 @@ CREATE TABLE IF NOT EXISTS publish_history (
 
 CREATE INDEX IF NOT EXISTS idx_publish_history_article ON publish_history(article_id);
 CREATE INDEX IF NOT EXISTS idx_publish_history_platform ON publish_history(platform, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS daily_report_run (
+  id BIGSERIAL PRIMARY KEY,
+  source_date VARCHAR(10) NOT NULL,
+  status VARCHAR(20) NOT NULL DEFAULT 'running',
+  current_step VARCHAR(40),
+  message TEXT,
+  progress_current INT,
+  progress_total INT,
+  article_id BIGINT REFERENCES article(id) ON DELETE SET NULL,
+  error_code VARCHAR(80),
+  error_message TEXT,
+  metadata JSONB DEFAULT '{}'::jsonb,
+  started_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  finished_at TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_daily_report_run_source_date
+  ON daily_report_run (source_date, started_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_daily_report_run_status
+  ON daily_report_run (status, updated_at DESC);
