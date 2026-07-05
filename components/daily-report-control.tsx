@@ -30,6 +30,10 @@ interface LoadLatestOptions {
   preserveError?: boolean;
 }
 
+interface FinishStreamOptions {
+  preserveErrorOnRefresh?: boolean;
+}
+
 const STEP_LABELS: Record<string, string> = {
   collecting: '采集资讯',
   deduping: '历史去重',
@@ -64,6 +68,9 @@ export function DailyReportControl() {
       setRun(data.run);
       setArticleId(data.run?.article_id ?? null);
       setProgress(null);
+      if (preserveError && data.run?.status === 'failed' && data.run.error_message) {
+        setError((currentError) => (currentError === data.run?.error_message ? '' : currentError));
+      }
     } catch (e) {
       if (!mountedRef.current || preserveError) return;
       setError(e instanceof ApiClientError ? e.message : '日报状态加载失败');
@@ -129,14 +136,17 @@ export function DailyReportControl() {
       source.close();
     };
 
-    const finishStream = (updateState: () => void) => {
+    const finishStream = (
+      updateState: () => void,
+      { preserveErrorOnRefresh = false }: FinishStreamOptions = {},
+    ) => {
       if (settled) return;
       settled = true;
       closeSource();
       if (!mountedRef.current) return;
       setGenerating(false);
       updateState();
-      void loadLatest({ preserveError: true });
+      void loadLatest({ preserveError: preserveErrorOnRefresh });
     };
 
     source.addEventListener('progress', (event) => {
@@ -156,15 +166,21 @@ export function DailyReportControl() {
 
     source.addEventListener('fail', (event) => {
       const data = parseEventData<FailEventData>(event);
-      finishStream(() => {
-        setError(data?.message ?? '生成失败');
-      });
+      finishStream(
+        () => {
+          setError(data?.message ?? '生成失败');
+        },
+        { preserveErrorOnRefresh: true },
+      );
     });
 
     source.onerror = () => {
-      finishStream(() => {
-        setError('生成连接中断，请检查日报运行记录后重试');
-      });
+      finishStream(
+        () => {
+          setError('生成连接中断，请检查日报运行记录后重试');
+        },
+        { preserveErrorOnRefresh: true },
+      );
     };
   };
 
