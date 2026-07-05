@@ -51,16 +51,25 @@ export async function runDailyReportJob(
   };
 
   let run: DailyReportRunRow | null = null;
-  const progressWrites: Promise<unknown>[] = [];
+  let progressWriteChain: Promise<unknown> = Promise.resolve();
+
+  const emitEvent = (event: DailyReportJobEvent) => {
+    try {
+      deps.onEvent?.(event);
+    } catch (error) {
+      console.warn('[dailyReportJob] event sink failed', error);
+    }
+  };
 
   const emitProgress = (progress: DailyReportProgress) => {
-    deps.onEvent?.({ event: 'progress', data: progress });
+    emitEvent({ event: 'progress', data: progress });
     if (run) {
-      progressWrites.push(
-        deps.updateRunProgress(run.id, progress).catch((error) => {
+      const runId = run.id;
+      progressWriteChain = progressWriteChain
+        .then(() => deps.updateRunProgress(runId, progress))
+        .catch((error) => {
           console.warn('[dailyReportJob] progress persist failed', error);
-        }),
-      );
+        });
     }
   };
 
@@ -78,14 +87,17 @@ export async function runDailyReportJob(
       message: '正在保存日报草稿',
     };
     emitProgress(savingProgress);
-    await Promise.allSettled(progressWrites);
+    await progressWriteChain;
 
     const articleId = await deps.saveDailyReport(result);
-    await deps.completeRun(run.id, {
+    const completedRun = await deps.completeRun(run.id, {
       articleId,
       metadata: result.metadata,
       message: '日报草稿已保存',
     });
+    if (!completedRun) {
+      throw new Error(`Daily report run ${run.id} could not be completed`);
+    }
 
     const complete: DailyReportJobComplete = {
       runId: run.id,
@@ -93,21 +105,25 @@ export async function runDailyReportJob(
       title: result.title,
       metadata: result.metadata,
     };
-    deps.onEvent?.({ event: 'complete', data: complete });
+    emitEvent({ event: 'complete', data: complete });
     return complete;
   } catch (error) {
-    await Promise.allSettled(progressWrites);
+    await progressWriteChain;
 
     const code = error instanceof AiProviderError ? 'AI_PROVIDER_ERROR' : 'INTERNAL_ERROR';
     const message = error instanceof Error ? error.message : '生成失败';
     if (run) {
-      await deps.failRun(run.id, {
-        errorCode: code,
-        errorMessage: message,
-        message: `生成失败：${message}`,
-      });
+      try {
+        await deps.failRun(run.id, {
+          errorCode: code,
+          errorMessage: message,
+          message: `生成失败：${message}`,
+        });
+      } catch (failError) {
+        console.warn('[dailyReportJob] fail persist failed', failError);
+      }
     }
-    deps.onEvent?.({
+    emitEvent({
       event: 'fail',
       data: { code, message },
     });

@@ -1,8 +1,24 @@
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { AiProviderError } from '../ai';
 import { runDailyReportJob } from './dailyReportJob';
 import type { DailyReportResult, DailyReportProgress } from './dailyReport';
 import type { DailyReportRunRow } from '../db/types';
+
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+async function flushPromises() {
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 0);
+  });
+}
 
 function runRow(id: number): DailyReportRunRow {
   return {
@@ -24,6 +40,10 @@ function runRow(id: number): DailyReportRunRow {
 }
 
 describe('runDailyReportJob', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it('persists progress, saves the article, completes the run, and emits events', async () => {
     const events: string[] = [];
     const progress: DailyReportProgress = {
@@ -130,5 +150,214 @@ describe('runDailyReportJob', () => {
       code: 'AI_PROVIDER_ERROR',
       message: '模型不可用',
     });
+  });
+
+  it('rethrows the original generation error when recording failure also fails', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const events: Array<{ event: string; message?: string; code?: string }> = [];
+    const createRun = vi.fn().mockResolvedValue(runRow(44));
+    const updateRunProgress = vi.fn().mockResolvedValue(runRow(44));
+    const completeRun = vi.fn();
+    const failRun = vi.fn().mockRejectedValue(new Error('failed to record run failure'));
+    const saveDailyReport = vi.fn();
+    const generate = vi.fn().mockRejectedValue(new AiProviderError('模型不可用'));
+
+    await expect(
+      runDailyReportJob('2099-01-02', {
+        createRun,
+        updateRunProgress,
+        completeRun,
+        failRun,
+        generate,
+        saveDailyReport,
+        onEvent: (event) => {
+          if (event.event === 'fail') {
+            events.push({
+              event: event.event,
+              code: event.data.code,
+              message: event.data.message,
+            });
+          } else {
+            events.push({ event: event.event });
+          }
+        },
+      }),
+    ).rejects.toThrow('模型不可用');
+
+    expect(failRun).toHaveBeenCalledWith(44, {
+      errorCode: 'AI_PROVIDER_ERROR',
+      errorMessage: '模型不可用',
+      message: '生成失败：模型不可用',
+    });
+    expect(warn).toHaveBeenCalledWith('[dailyReportJob] fail persist failed', expect.any(Error));
+    expect(events.at(-1)).toEqual({
+      event: 'fail',
+      code: 'AI_PROVIDER_ERROR',
+      message: '模型不可用',
+    });
+  });
+
+  it('fails the job instead of reporting success when the run cannot be completed after save', async () => {
+    const events: Array<{ event: string; message?: string; code?: string }> = [];
+    const result: DailyReportResult = {
+      title: 'AI 快讯｜2099.01.02',
+      content: '# AI 快讯｜2099.01.02',
+      metadata: {
+        sourceDate: '2099-01-02',
+        newsCount: 2,
+        sources: ['aihot'],
+      },
+    };
+    const createRun = vi.fn().mockResolvedValue(runRow(45));
+    const updateRunProgress = vi.fn().mockResolvedValue(runRow(45));
+    const completeRun = vi.fn().mockResolvedValue(null);
+    const failRun = vi.fn().mockResolvedValue({ ...runRow(45), status: 'failed' });
+    const saveDailyReport = vi.fn().mockResolvedValue(89);
+    const generate = vi.fn().mockResolvedValue(result);
+
+    await expect(
+      runDailyReportJob('2099-01-02', {
+        createRun,
+        updateRunProgress,
+        completeRun,
+        failRun,
+        generate,
+        saveDailyReport,
+        onEvent: (event) => {
+          if (event.event === 'fail') {
+            events.push({
+              event: event.event,
+              code: event.data.code,
+              message: event.data.message,
+            });
+          } else {
+            events.push({ event: event.event });
+          }
+        },
+      }),
+    ).rejects.toThrow('Daily report run 45 could not be completed');
+
+    expect(saveDailyReport).toHaveBeenCalledWith(result);
+    expect(events.map((event) => event.event)).not.toContain('complete');
+    expect(failRun).toHaveBeenCalledWith(45, {
+      errorCode: 'INTERNAL_ERROR',
+      errorMessage: 'Daily report run 45 could not be completed',
+      message: '生成失败：Daily report run 45 could not be completed',
+    });
+    expect(events.at(-1)).toEqual({
+      event: 'fail',
+      code: 'INTERNAL_ERROR',
+      message: 'Daily report run 45 could not be completed',
+    });
+  });
+
+  it('serializes progress persistence and continues after a progress write fails', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const firstProgressWrite = deferred<DailyReportRunRow | null>();
+    const secondProgressWrite = deferred<DailyReportRunRow | null>();
+    const thirdProgressWrite = deferred<DailyReportRunRow | null>();
+    const generatedProgress = deferred<void>();
+    const progress: DailyReportProgress = {
+      step: 'researching',
+      message: '正在深度验证 2 条候选资讯',
+      current: 1,
+      total: 2,
+    };
+    const result: DailyReportResult = {
+      title: 'AI 快讯｜2099.01.02',
+      content: '# AI 快讯｜2099.01.02',
+      metadata: {
+        sourceDate: '2099-01-02',
+        newsCount: 2,
+        sources: ['aihot'],
+      },
+    };
+    const createRun = vi.fn().mockResolvedValue(runRow(46));
+    const updateRunProgress = vi
+      .fn()
+      .mockReturnValueOnce(firstProgressWrite.promise)
+      .mockReturnValueOnce(secondProgressWrite.promise)
+      .mockReturnValueOnce(thirdProgressWrite.promise);
+    const completeRun = vi.fn().mockResolvedValue({ ...runRow(46), status: 'completed' });
+    const failRun = vi.fn();
+    const saveDailyReport = vi.fn().mockResolvedValue(90);
+    const generate = vi.fn(async (_date: string, onProgress: (p: DailyReportProgress) => void) => {
+      onProgress(progress);
+      generatedProgress.resolve();
+      return result;
+    });
+
+    const job = runDailyReportJob('2099-01-02', {
+      createRun,
+      updateRunProgress,
+      completeRun,
+      failRun,
+      generate,
+      saveDailyReport,
+    });
+
+    await generatedProgress.promise;
+    expect(updateRunProgress).toHaveBeenCalledTimes(1);
+
+    firstProgressWrite.resolve(runRow(46));
+    await flushPromises();
+    expect(updateRunProgress).toHaveBeenCalledTimes(2);
+
+    secondProgressWrite.reject(new Error('transient progress failure'));
+    await flushPromises();
+    expect(updateRunProgress).toHaveBeenCalledTimes(3);
+
+    thirdProgressWrite.resolve(runRow(46));
+    await expect(job).resolves.toEqual({
+      runId: 46,
+      articleId: 90,
+      title: 'AI 快讯｜2099.01.02',
+      metadata: result.metadata,
+    });
+    expect(warn).toHaveBeenCalledWith('[dailyReportJob] progress persist failed', expect.any(Error));
+    expect(failRun).not.toHaveBeenCalled();
+  });
+
+  it('does not fail the job when the event sink throws', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const result: DailyReportResult = {
+      title: 'AI 快讯｜2099.01.02',
+      content: '# AI 快讯｜2099.01.02',
+      metadata: {
+        sourceDate: '2099-01-02',
+        newsCount: 2,
+        sources: ['aihot'],
+      },
+    };
+    const createRun = vi.fn().mockResolvedValue(runRow(47));
+    const updateRunProgress = vi.fn().mockResolvedValue(runRow(47));
+    const completeRun = vi.fn().mockResolvedValue({ ...runRow(47), status: 'completed' });
+    const failRun = vi.fn();
+    const saveDailyReport = vi.fn().mockResolvedValue(91);
+    const generate = vi.fn().mockResolvedValue(result);
+    const onEvent = vi.fn(() => {
+      throw new Error('SSE stream closed');
+    });
+
+    await expect(
+      runDailyReportJob('2099-01-02', {
+        createRun,
+        updateRunProgress,
+        completeRun,
+        failRun,
+        generate,
+        saveDailyReport,
+        onEvent,
+      }),
+    ).resolves.toEqual({
+      runId: 47,
+      articleId: 91,
+      title: 'AI 快讯｜2099.01.02',
+      metadata: result.metadata,
+    });
+
+    expect(failRun).not.toHaveBeenCalled();
+    expect(onEvent).toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith('[dailyReportJob] event sink failed', expect.any(Error));
   });
 });
