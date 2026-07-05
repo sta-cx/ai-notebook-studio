@@ -39,6 +39,31 @@ CREATE INDEX IF NOT EXISTS idx_daily_report_run_source_date
 CREATE INDEX IF NOT EXISTS idx_daily_report_run_status
   ON daily_report_run (status, updated_at DESC);
 
+WITH ranked_running AS (
+  SELECT
+    id,
+    ROW_NUMBER() OVER (
+      PARTITION BY source_date
+      ORDER BY started_at DESC, id DESC
+    ) AS running_rank
+  FROM daily_report_run
+  WHERE status = 'running'
+)
+UPDATE daily_report_run run
+SET status = 'failed',
+    message = '生成失败：检测到重复运行，请查看最新任务',
+    error_code = 'DUPLICATE_RUNNING_RUN',
+    error_message = '检测到同一日期存在更新的运行任务，已自动标记失败',
+    finished_at = CURRENT_TIMESTAMP,
+    updated_at = CURRENT_TIMESTAMP
+FROM ranked_running ranked
+WHERE run.id = ranked.id
+  AND ranked.running_rank > 1;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_daily_report_run_running_source_date
+  ON daily_report_run (source_date)
+  WHERE status = 'running';
+
 DO $$
 BEGIN
   IF NOT EXISTS (

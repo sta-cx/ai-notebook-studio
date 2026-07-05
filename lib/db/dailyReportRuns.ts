@@ -49,6 +49,8 @@ export interface FailDailyReportRunInput {
 export async function createDailyReportRun(
   input: CreateDailyReportRunInput,
 ): Promise<DailyReportRunRow> {
+  await failStaleDailyReportRuns(input.sourceDate);
+
   const rows = await query<DailyReportRunRow>(
     `INSERT INTO daily_report_run (source_date, status, current_step, message)
      VALUES ($1, 'running', 'collecting', $2)
@@ -121,6 +123,8 @@ export async function failDailyReportRun(
 export async function getLatestDailyReportRun(
   sourceDate: string,
 ): Promise<DailyReportRunRow | null> {
+  await failStaleDailyReportRuns(sourceDate);
+
   const rows = await query<DailyReportRunRow>(
     `SELECT ${SELECT_COLUMNS}
      FROM daily_report_run
@@ -130,6 +134,26 @@ export async function getLatestDailyReportRun(
     [sourceDate],
   );
   return rows[0] ?? null;
+}
+
+export async function failStaleDailyReportRuns(
+  sourceDate: string,
+  staleAfterMinutes = 120,
+): Promise<DailyReportRunRow[]> {
+  return query<DailyReportRunRow>(
+    `UPDATE daily_report_run
+     SET status = 'failed',
+         message = '生成失败：运行超时，请重新生成',
+         error_code = 'STALE_RUN',
+         error_message = '运行超时，可能已中断',
+         finished_at = CURRENT_TIMESTAMP,
+         updated_at = CURRENT_TIMESTAMP
+     WHERE source_date = $1
+       AND status = 'running'
+       AND updated_at < CURRENT_TIMESTAMP - ($2::int * INTERVAL '1 minute')
+     RETURNING ${SELECT_COLUMNS}`,
+    [sourceDate, staleAfterMinutes],
+  );
 }
 
 export function isTerminalDailyReportRunStatus(status: DailyReportRunStatus): boolean {

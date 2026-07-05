@@ -93,6 +93,7 @@ export function DailyReportControl() {
     };
   }, [loadLatest]);
 
+  const isCompleted = run?.status === 'completed';
   const isRunning = generating || run?.status === 'running';
 
   const status = useMemo(() => {
@@ -113,7 +114,7 @@ export function DailyReportControl() {
       : '';
 
   const startGeneration = () => {
-    if (loading || sourceRef.current || run?.status === 'running') return;
+    if (loading || sourceRef.current || isRunning || isCompleted) return;
 
     setGenerating(true);
     setError('');
@@ -251,8 +252,13 @@ export function DailyReportControl() {
       )}
 
       <div className="mt-4 flex flex-wrap gap-2">
-        <Button type="button" onClick={startGeneration} disabled={loading || isRunning}>
-          {isRunning ? (
+        <Button type="button" onClick={startGeneration} disabled={loading || isRunning || isCompleted}>
+          {isCompleted ? (
+            <>
+              <CheckCircle2 className="mr-2 h-4 w-4" />
+              草稿已生成
+            </>
+          ) : isRunning ? (
             <>
               <LoaderCircle className="mr-2 h-4 w-4 animate-spin" />
               生成中...

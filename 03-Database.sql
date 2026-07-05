@@ -160,3 +160,7 @@ CREATE INDEX IF NOT EXISTS idx_daily_report_run_source_date
 
 CREATE INDEX IF NOT EXISTS idx_daily_report_run_status
   ON daily_report_run (status, updated_at DESC);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_daily_report_run_running_source_date
+  ON daily_report_run (source_date)
+  WHERE status = 'running';

@@ -19,14 +19,23 @@ describe.skipIf(!hasDb)('db/dailyReportRuns (integration)', () => {
         sourceDate,
         message: '准备生成 2099-01-02 的 AI 日报',
       });
+      expect(first.status).toBe('running');
+      expect(first.source_date).toBe(sourceDate);
+      expect(first.message).toBe('准备生成 2099-01-02 的 AI 日报');
+
+      const failed = await failDailyReportRun(first.id, {
+        errorCode: 'AI_PROVIDER_ERROR',
+        errorMessage: '模型不可用',
+        message: '生成失败：模型不可用',
+      });
+      expect(failed?.status).toBe('failed');
+      expect(failed?.error_code).toBe('AI_PROVIDER_ERROR');
+      expect(failed?.error_message).toBe('模型不可用');
+
       const second = await createDailyReportRun({
         sourceDate,
         message: '准备重试 2099-01-02 的 AI 日报',
       });
-
-      expect(first.status).toBe('running');
-      expect(first.source_date).toBe(sourceDate);
-      expect(first.message).toBe('准备生成 2099-01-02 的 AI 日报');
 
       const progressed = await updateDailyReportRunProgress(second.id, {
         step: 'researching',
@@ -51,15 +60,6 @@ describe.skipIf(!hasDb)('db/dailyReportRuns (integration)', () => {
         newsCount: 6,
         sources: ['aihot'],
       });
-
-      const failed = await failDailyReportRun(first.id, {
-        errorCode: 'AI_PROVIDER_ERROR',
-        errorMessage: '模型不可用',
-        message: '生成失败：模型不可用',
-      });
-      expect(failed?.status).toBe('failed');
-      expect(failed?.error_code).toBe('AI_PROVIDER_ERROR');
-      expect(failed?.error_message).toBe('模型不可用');
 
       const latest = await getLatestDailyReportRun(sourceDate);
       expect(latest?.id).toBe(second.id);
@@ -132,6 +132,72 @@ describe.skipIf(!hasDb)('db/dailyReportRuns (integration)', () => {
       expect(latest?.message).toBe('生成失败：模型不可用');
       expect(latest?.error_code).toBe('AI_PROVIDER_ERROR');
       expect(latest?.finished_at).toBeTruthy();
+    } finally {
+      await query('DELETE FROM daily_report_run WHERE source_date = $1', [sourceDate]);
+    }
+  });
+
+  it('rejects a second running run for the same source date', async () => {
+    const sourceDate = '2099-01-06';
+    await query('DELETE FROM daily_report_run WHERE source_date = $1', [sourceDate]);
+    try {
+      const first = await createDailyReportRun({
+        sourceDate,
+        message: '准备生成 2099-01-06 的 AI 日报',
+      });
+
+      expect(first.status).toBe('running');
+
+      await expect(
+        createDailyReportRun({
+          sourceDate,
+          message: '重复生成 2099-01-06 的 AI 日报',
+        }),
+      ).rejects.toThrow(/daily_report_run.*running|unique/i);
+    } finally {
+      await query('DELETE FROM daily_report_run WHERE source_date = $1', [sourceDate]);
+    }
+  });
+
+  it('marks stale running runs as failed before reading latest and allows retry', async () => {
+    const sourceDate = '2099-01-07';
+    await query('DELETE FROM daily_report_run WHERE source_date = $1', [sourceDate]);
+    try {
+      const staleRows = await query<{ id: number }>(
+        `INSERT INTO daily_report_run (
+           source_date,
+           status,
+           current_step,
+           message,
+           started_at,
+           updated_at
+         )
+         VALUES (
+           $1,
+           'running',
+           'writing',
+           '正在生成正文',
+           CURRENT_TIMESTAMP - INTERVAL '4 hours',
+           CURRENT_TIMESTAMP - INTERVAL '4 hours'
+         )
+         RETURNING id`,
+        [sourceDate],
+      );
+
+      const latest = await getLatestDailyReportRun(sourceDate);
+      expect(latest?.id).toBe(staleRows[0].id);
+      expect(latest?.status).toBe('failed');
+      expect(latest?.error_code).toBe('STALE_RUN');
+      expect(latest?.error_message).toBe('运行超时，可能已中断');
+      expect(latest?.message).toBe('生成失败：运行超时，请重新生成');
+      expect(latest?.finished_at).toBeTruthy();
+
+      const retry = await createDailyReportRun({
+        sourceDate,
+        message: '重新生成 2099-01-07 的 AI 日报',
+      });
+      expect(retry.status).toBe('running');
+      expect(retry.id).not.toBe(staleRows[0].id);
     } finally {
       await query('DELETE FROM daily_report_run WHERE source_date = $1', [sourceDate]);
     }
