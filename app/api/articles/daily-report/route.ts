@@ -11,37 +11,44 @@ import {
   updateDailyReportRunProgress,
 } from '@/lib/db/dailyReportRuns';
 
-async function readRequestBody(req: NextRequest): Promise<{ date?: string } | null> {
+type DailyReportRequestBody = { date?: string };
+
+type ReadRequestBodyResult =
+  | { ok: true; body: DailyReportRequestBody }
+  | { ok: false; message: string };
+
+async function readRequestBody(req: NextRequest): Promise<ReadRequestBodyResult> {
   const text = await req.text();
-  if (text.trim() === '') return {};
+  if (text.trim() === '') return { ok: true, body: {} };
 
   try {
     const parsed = JSON.parse(text) as unknown;
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return parsed as { date?: string };
+      return { ok: true, body: parsed as DailyReportRequestBody };
     }
-    return {};
   } catch {
-    return null;
+    return { ok: false, message: 'Malformed JSON body.' };
   }
+
+  return { ok: false, message: 'JSON body must be an object.' };
 }
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await readRequestBody(req);
-    if (!body) {
+    const requestBody = await readRequestBody(req);
+    if (!requestBody.ok) {
       return NextResponse.json(
         {
           error: {
             code: 'VALIDATION_ERROR',
-            message: 'Malformed JSON body.',
+            message: requestBody.message,
           },
         },
         { status: 400 },
       );
     }
 
-    const { date } = body as { date?: string };
+    const { date } = requestBody.body;
     const targetDate = resolveDailyReportDate(date);
 
     if (!isValidDailyReportDate(targetDate)) {

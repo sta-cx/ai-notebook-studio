@@ -82,6 +82,32 @@ describe('POST /api/articles/daily-report', () => {
     expect(mocks.createDailyReport).not.toHaveBeenCalled();
   });
 
+  it.each(['[]', 'null'])(
+    'rejects valid non-object JSON body %s without starting a daily report job',
+    async (body) => {
+      const response = await POST(
+        new Request('http://localhost/api/articles/daily-report', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body,
+        }) as NextRequest,
+      );
+
+      await expect(response.json()).resolves.toEqual({
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'JSON body must be an object.',
+        },
+      });
+      expect(response.status).toBe(400);
+      expect(mocks.runDailyReportJob).not.toHaveBeenCalled();
+      expect(mocks.getProvider).not.toHaveBeenCalled();
+      expect(mocks.createDailyReport).not.toHaveBeenCalled();
+    },
+  );
+
   it('still treats an empty body as the default daily report request', async () => {
     const response = await POST(
       new Request('http://localhost/api/articles/daily-report', {
