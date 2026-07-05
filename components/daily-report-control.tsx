@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { AlertTriangle, CheckCircle2, LoaderCircle, Newspaper, RotateCw } from 'lucide-react';
 import type { DailyReportProgress } from '@/lib/agents/dailyReport';
@@ -26,6 +26,10 @@ interface FailEventData {
   message: string;
 }
 
+interface LoadLatestOptions {
+  preserveError?: boolean;
+}
+
 const STEP_LABELS: Record<string, string> = {
   collecting: '采集资讯',
   deduping: '历史去重',
@@ -44,40 +48,53 @@ export function DailyReportControl() {
   const [progress, setProgress] = useState<DailyReportProgress | null>(null);
   const [error, setError] = useState('');
   const [articleId, setArticleId] = useState<number | null>(null);
+  const mountedRef = useRef(false);
+  const sourceRef = useRef<EventSource | null>(null);
 
-  const loadLatest = useCallback(async () => {
+  const loadLatest = useCallback(async ({ preserveError = false }: LoadLatestOptions = {}) => {
+    if (!mountedRef.current) return;
     setLoading(true);
-    setError('');
+    if (!preserveError) {
+      setError('');
+    }
     try {
       const data = await apiGet<LatestRunResponse>('/api/daily-report-runs/latest');
+      if (!mountedRef.current) return;
       setTargetDate(data.targetDate);
       setRun(data.run);
       setArticleId(data.run?.article_id ?? null);
       setProgress(null);
     } catch (e) {
+      if (!mountedRef.current || preserveError) return;
       setError(e instanceof ApiClientError ? e.message : '日报状态加载失败');
     } finally {
-      setLoading(false);
+      if (mountedRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
+    mountedRef.current = true;
     queueMicrotask(() => {
-      if (!cancelled) void loadLatest();
+      if (mountedRef.current) void loadLatest();
     });
     return () => {
-      cancelled = true;
+      mountedRef.current = false;
+      sourceRef.current?.close();
+      sourceRef.current = null;
     };
   }, [loadLatest]);
 
+  const isRunning = generating || run?.status === 'running';
+
   const status = useMemo(() => {
-    if (generating) return { label: '生成中', variant: 'default' as const };
+    if (isRunning) return { label: '生成中', variant: 'default' as const };
     if (!run) return { label: '未开始', variant: 'secondary' as const };
     if (run.status === 'completed') return { label: '草稿已生成', variant: 'default' as const };
     if (run.status === 'failed') return { label: '生成失败', variant: 'destructive' as const };
     return { label: '生成中', variant: 'default' as const };
-  }, [generating, run]);
+  }, [isRunning, run]);
 
   const currentMessage = progress?.message ?? run?.message ?? '准备生成昨日 AI 日报';
   const currentStep = progress?.step ?? run?.current_step;
@@ -89,6 +106,8 @@ export function DailyReportControl() {
       : '';
 
   const startGeneration = () => {
+    if (loading || sourceRef.current || run?.status === 'running') return;
+
     setGenerating(true);
     setError('');
     setProgress({
@@ -100,40 +119,52 @@ export function DailyReportControl() {
       ? `/api/articles/daily-report/stream?date=${encodeURIComponent(targetDate)}`
       : '/api/articles/daily-report/stream';
     const source = new EventSource(url);
+    sourceRef.current = source;
     let settled = false;
 
+    const closeSource = () => {
+      if (sourceRef.current === source) {
+        sourceRef.current = null;
+      }
+      source.close();
+    };
+
+    const finishStream = (updateState: () => void) => {
+      if (settled) return;
+      settled = true;
+      closeSource();
+      if (!mountedRef.current) return;
+      setGenerating(false);
+      updateState();
+      void loadLatest({ preserveError: true });
+    };
+
     source.addEventListener('progress', (event) => {
+      if (settled || !mountedRef.current) return;
       const data = parseEventData<DailyReportProgress>(event);
       if (data) setProgress(data);
     });
 
     source.addEventListener('complete', (event) => {
       const data = parseEventData<CompleteEventData>(event);
-      settled = true;
-      source.close();
-      setGenerating(false);
-      if (data) {
-        setArticleId(data.articleId);
-      }
-      void loadLatest();
+      finishStream(() => {
+        if (data) {
+          setArticleId(data.articleId);
+        }
+      });
     });
 
     source.addEventListener('fail', (event) => {
       const data = parseEventData<FailEventData>(event);
-      settled = true;
-      source.close();
-      setGenerating(false);
-      setError(data?.message ?? '生成失败');
-      void loadLatest();
+      finishStream(() => {
+        setError(data?.message ?? '生成失败');
+      });
     });
 
     source.onerror = () => {
-      if (settled) return;
-      settled = true;
-      source.close();
-      setGenerating(false);
-      setError('生成连接中断，请检查日报运行记录后重试');
-      void loadLatest();
+      finishStream(() => {
+        setError('生成连接中断，请检查日报运行记录后重试');
+      });
     };
   };
 
@@ -149,13 +180,23 @@ export function DailyReportControl() {
             {targetDate ? `${targetDate} 信息源` : '昨日信息源'} · 自动采集、调研、配图、去 AI 味
           </p>
         </div>
-        <Button type="button" variant="outline" size="sm" onClick={loadLatest} disabled={loading || generating}>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => void loadLatest()}
+          disabled={loading || generating}
+        >
           <RotateCw className="mr-2 h-4 w-4" />
           刷新状态
         </Button>
       </div>
 
-      <div className="mt-4 rounded-md bg-secondary px-3 py-2 text-sm text-secondary-foreground">
+      <div
+        className="mt-4 rounded-md bg-secondary px-3 py-2 text-sm text-secondary-foreground"
+        role="status"
+        aria-live="polite"
+      >
         {loading ? (
           <span className="inline-flex items-center gap-2">
             <LoaderCircle className="h-4 w-4 animate-spin" />
@@ -171,14 +212,14 @@ export function DailyReportControl() {
       </div>
 
       {run?.status === 'failed' && run.error_message && (
-        <p className="mt-3 flex items-start gap-2 text-sm text-destructive">
+        <p className="mt-3 flex items-start gap-2 text-sm text-destructive" role="alert">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <span className="min-w-0 break-words">{run.error_message}</span>
         </p>
       )}
 
       {error && (
-        <p className="mt-3 flex items-start gap-2 text-sm text-destructive">
+        <p className="mt-3 flex items-start gap-2 text-sm text-destructive" role="alert">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <span className="min-w-0 break-words">{error}</span>
         </p>
@@ -194,8 +235,8 @@ export function DailyReportControl() {
       )}
 
       <div className="mt-4 flex flex-wrap gap-2">
-        <Button type="button" onClick={startGeneration} disabled={loading || generating}>
-          {generating ? (
+        <Button type="button" onClick={startGeneration} disabled={loading || isRunning}>
+          {isRunning ? (
             <>
               <LoaderCircle className="mr-2 h-4 w-4 animate-spin" />
               生成中...
