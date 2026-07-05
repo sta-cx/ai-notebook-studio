@@ -28,12 +28,29 @@ export async function GET(req: NextRequest): Promise<Response> {
     );
   }
 
+  let isClosed = false;
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       const send = (event: DailyReportJobEvent) => {
-        controller.enqueue(
-          encoder.encode(`event: ${event.event}\ndata: ${JSON.stringify(event.data)}\n\n`),
-        );
+        if (isClosed) return;
+        try {
+          controller.enqueue(
+            encoder.encode(`event: ${event.event}\ndata: ${JSON.stringify(event.data)}\n\n`),
+          );
+        } catch {
+          isClosed = true;
+        }
+      };
+
+      const close = () => {
+        if (isClosed) return;
+        try {
+          controller.close();
+        } catch {
+          // The client may have disconnected while the background job was running.
+        } finally {
+          isClosed = true;
+        }
       };
 
       void (async () => {
@@ -60,9 +77,12 @@ export async function GET(req: NextRequest): Promise<Response> {
         } catch (error) {
           console.error('生成 AI 日报失败:', error);
         } finally {
-          controller.close();
+          close();
         }
       })();
+    },
+    cancel() {
+      isClosed = true;
     },
   });
 
