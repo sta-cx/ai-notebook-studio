@@ -1,6 +1,6 @@
 -- AI Notebook Studio 数据库 DDL（PostgreSQL）
--- MVP 核心四模块：热点中心 / 栏目管理 / 文章生成 / 内容库
--- 风格记忆表（pgvector）移至 V0.2，本期不建。
+-- 核心模块：热点中心 / 栏目管理 / 文章生成 / 内容库 / 设置 / 发布辅助
+-- 风格训练当前使用栏目级 style_prompt，不引入 pgvector 风格记忆表。
 
 -- 热点表
 CREATE TABLE topic (

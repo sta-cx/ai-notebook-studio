@@ -90,7 +90,7 @@ export default function TopicsPage() {
     }
   };
 
-  // 生成文章：成功后提示并刷新（used 状态回写）。详情页跳转在阶段 4 上线后接通。
+  // 生成文章：成功后提示并刷新（used 状态回写）。详情页可在内容库进入。
   const generate = async (topicId: number, columnId: number, type: ArticleType) => {
     setError(null);
     setNotice(null);
@@ -100,7 +100,7 @@ export default function TopicsPage() {
         columnId,
         type,
       });
-      setNotice(`已生成草稿《${article.title}》，可在内容库查看（阶段 4）。`);
+      setNotice(`已生成草稿《${article.title}》，可在内容库查看。`);
       await load();
     } catch (e) {
       setError(e instanceof ApiClientError ? e.message : '生成失败');
