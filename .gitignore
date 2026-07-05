@@ -41,6 +41,7 @@ CLAUDE.md
 0[0-9]-*.md
 10-Env-Setup.md
 docs/superpowers/
+.worktrees/
 
 # vercel
 .vercel
