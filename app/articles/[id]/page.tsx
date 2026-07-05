@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import type { ArticleRow } from '@/lib/db/types';
 import { apiGet, apiPatch, ApiClientError } from '@/lib/client/api';
 import { ArticleEditor, type ArticlePatchValues } from '@/components/article-editor';
+import { WechatPublishControl } from '@/components/wechat-publish-control';
 import { VariantPanel } from '@/components/variant-panel';
 import { Button } from '@/components/ui/button';
 
@@ -15,12 +16,14 @@ export default function ArticleDetailPage() {
   const [article, setArticle] = useState<ArticleRow | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [editorDirty, setEditorDirty] = useState(false);
+  const [publishBusy, setPublishBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async ({ showLoading = true }: { showLoading?: boolean } = {}) => {
     if (!id) return;
-    setLoading(true);
+    if (showLoading) setLoading(true);
     setError(null);
     try {
       setArticle(await apiGet<ArticleRow>(`/api/articles/${id}`));
@@ -28,7 +31,7 @@ export default function ArticleDetailPage() {
       setError(e instanceof ApiClientError ? e.message : '加载失败');
       setArticle(null);
     } finally {
-      setLoading(false);
+      if (showLoading) setLoading(false);
     }
   }, [id]);
 
@@ -50,6 +53,7 @@ export default function ArticleDetailPage() {
     try {
       const updated = await apiPatch<ArticleRow>(`/api/articles/${id}`, patch);
       setArticle(updated);
+      setEditorDirty(false);
       setNotice('已保存');
     } catch (e) {
       setError(e instanceof ApiClientError ? e.message : '保存失败');
@@ -89,6 +93,15 @@ export default function ArticleDetailPage() {
             saving={saving}
             onSave={onSave}
             onExport={onExport}
+            onDirtyChange={setEditorDirty}
+            disabled={publishBusy}
+          />
+          <WechatPublishControl
+            articleId={article.id}
+            articleUpdatedAt={article.updated_at}
+            dirty={editorDirty}
+            onPublished={() => load({ showLoading: false })}
+            onBusyChange={setPublishBusy}
           />
           <VariantPanel articleId={article.id} />
         </div>
