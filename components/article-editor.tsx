@@ -1,11 +1,13 @@
 'use client';
 
 import { useEffect, useState, type FormEvent } from 'react';
+import { Eye, PencilLine } from 'lucide-react';
 import type { ArticleRow } from '@/lib/db/types';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
+import { MarkdownPreview } from '@/components/markdown-preview';
 import {
   Select,
   SelectContent,
@@ -15,6 +17,7 @@ import {
 } from '@/components/ui/select';
 
 type ArticleStatus = 'draft' | 'published' | 'archived';
+type ContentMode = 'preview' | 'edit';
 
 export interface ArticlePatchValues {
   title: string;
@@ -58,6 +61,9 @@ export function ArticleEditor({
   const [tagsText, setTagsText] = useState((article.tags ?? []).join(', '));
   const [status, setStatus] = useState<ArticleStatus>(article.status);
   const [isFavorite, setIsFavorite] = useState(article.is_favorite);
+  const [contentMode, setContentMode] = useState<ContentMode>(() =>
+    article.content?.trim() ? 'preview' : 'edit',
+  );
 
   const dirty =
     title !== article.title ||
@@ -135,15 +141,49 @@ export function ArticleEditor({
         />
       </div>
 
-      <div className="space-y-1.5">
-        <Label htmlFor="e-content">正文（Markdown）</Label>
-        <Textarea
-          id="e-content"
-          value={content}
-          onChange={(e) => setContent(e.target.value)}
-          className="h-[60vh] font-mono text-sm resize-none"
-          disabled={disabled}
-        />
+      <div className="space-y-2">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <Label htmlFor={contentMode === 'edit' ? 'e-content' : undefined}>正文</Label>
+          <div className="inline-flex w-fit rounded-lg border bg-background p-1">
+            <Button
+              type="button"
+              variant={contentMode === 'preview' ? 'secondary' : 'ghost'}
+              size="sm"
+              aria-pressed={contentMode === 'preview'}
+              onClick={() => setContentMode('preview')}
+              disabled={disabled}
+            >
+              <Eye />
+              预览
+            </Button>
+            <Button
+              type="button"
+              variant={contentMode === 'edit' ? 'secondary' : 'ghost'}
+              size="sm"
+              aria-pressed={contentMode === 'edit'}
+              onClick={() => setContentMode('edit')}
+              disabled={disabled}
+            >
+              <PencilLine />
+              编辑
+            </Button>
+          </div>
+        </div>
+        {contentMode === 'preview' ? (
+          <MarkdownPreview
+            markdown={content}
+            className="min-h-[60vh]"
+            emptyLabel="暂无正文，切换到编辑开始写作。"
+          />
+        ) : (
+          <Textarea
+            id="e-content"
+            value={content}
+            onChange={(e) => setContent(e.target.value)}
+            className="h-[60vh] resize-none font-mono text-sm"
+            disabled={disabled}
+          />
+        )}
       </div>
     </form>
   );
