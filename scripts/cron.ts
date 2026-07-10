@@ -14,6 +14,10 @@ async function main() {
     console.log(`[cron] (${trigger}) 采集开始 @ ${new Date().toISOString()}`);
     try {
       const r = await runCollect();
+      if (r.alreadyRunning) {
+        console.log('[cron] 已有采集任务运行，本次跳过');
+        return;
+      }
       console.log(`[cron] 采集完成：入库 ${r.inserted}，跳过 ${r.skipped}`);
     } catch (e) {
       console.error('[cron] 采集失败：', e);
@@ -27,7 +31,7 @@ async function main() {
 
   console.log(`[cron] 定时采集启动，计划「${expr}」（来源：app_config > CRON_SCHEDULE > 默认）。Ctrl-C 退出。`);
   void collectOnce('startup');
-  schedule(expr, () => collectOnce('scheduled'));
+  schedule(expr, () => collectOnce('scheduled'), { noOverlap: true });
 }
 
 void main();

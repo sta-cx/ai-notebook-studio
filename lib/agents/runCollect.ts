@@ -7,6 +7,16 @@ import { existingTopicKeys, insertTopic, listTopics, updateTopic } from '@/lib/d
 import { getProvider } from '@/lib/ai';
 import { collectTopics } from './hotTopic';
 import { classifyTopic } from './classification';
+import { getPool } from '@/lib/db/client';
+
+export interface CollectResult {
+  inserted: number;
+  skipped: number;
+  alreadyRunning?: true;
+}
+
+const COLLECT_LOCK_NAMESPACE = 0x41494e53;
+const COLLECT_LOCK_KEY = 0x434f4c4c;
 
 /**
  * 装配真实依赖并执行采集 + 采集后批量分类。
@@ -14,7 +24,28 @@ import { classifyTopic } from './classification';
  */
 export async function runCollect(
   sourceNames?: string[],
-): Promise<{ inserted: number; skipped: number }> {
+): Promise<CollectResult> {
+  const client = await getPool().connect();
+  let locked = false;
+  try {
+    const lockResult = await client.query<{ locked: boolean }>(
+      'SELECT pg_try_advisory_lock($1, $2) AS locked',
+      [COLLECT_LOCK_NAMESPACE, COLLECT_LOCK_KEY],
+    );
+    locked = lockResult.rows[0]?.locked === true;
+    if (!locked) return { inserted: 0, skipped: 0, alreadyRunning: true };
+    return await runCollectUnlocked(sourceNames);
+  } finally {
+    if (locked) {
+      await client
+        .query('SELECT pg_advisory_unlock($1, $2)', [COLLECT_LOCK_NAMESPACE, COLLECT_LOCK_KEY])
+        .catch((error) => console.warn('[runCollect] 释放采集锁失败：', error));
+    }
+    client.release();
+  }
+}
+
+async function runCollectUnlocked(sourceNames?: string[]): Promise<CollectResult> {
   const provider = getProvider();
   const wants = (name: string) => !sourceNames || sourceNames.includes(name);
 

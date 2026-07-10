@@ -81,7 +81,10 @@ export default function TopicsPage() {
     setError(null);
     setNotice(null);
     try {
-      await apiPost('/api/topics/collect', {});
+      const result = await apiPost<{ alreadyRunning?: true }>('/api/topics/collect', {});
+      if (result.alreadyRunning) {
+        setNotice('已有采集任务正在运行，本次请求已跳过。');
+      }
       await load();
     } catch (e) {
       setError(e instanceof ApiClientError ? e.message : '采集失败');
