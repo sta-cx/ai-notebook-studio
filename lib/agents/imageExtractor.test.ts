@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ImageExtractor } from './imageExtractor';
 
+vi.mock('node:dns/promises', () => ({
+  lookup: vi.fn(async () => [{ address: '93.184.216.34', family: 4 }]),
+}));
+
 describe('ImageExtractor', () => {
   const fetchMock = vi.fn<typeof fetch>();
 
@@ -56,7 +60,7 @@ describe('ImageExtractor', () => {
           <img src="/tiny.jpg" width="120" height="90" alt="tiny">
           <img src="/news/main.jpg" width="900" height="500" alt="发布会现场">
         `,
-        { status: 200 },
+        { status: 200, headers: { 'content-type': 'text/html' } },
       ),
     );
 

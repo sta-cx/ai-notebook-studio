@@ -11,6 +11,9 @@
 
 import { loadPublishDepsConfig, type PublishDepsConfig } from './config';
 import { stripC2pa } from './png';
+import { detectImageMime, readResponseBytes, safeFetch } from '@/lib/net/safeFetch';
+
+const MAX_GENERATED_IMAGE_BYTES = 20 * 1024 * 1024;
 
 /** 长宽比 → 请求尺寸。网关按比例自行归一化分辨率，这里给标准值。 */
 const ASPECT_RATIO_SIZE: Record<string, string> = {
@@ -91,12 +94,21 @@ export async function generateCoverDataUrl(
   let mime = 'image/png';
   if (item?.b64_json) {
     png = Buffer.from(item.b64_json, 'base64');
+    if (png.length > MAX_GENERATED_IMAGE_BYTES) {
+      throw new Error('封面生成失败: 图片超过 20 MB 限制');
+    }
+    mime = detectImageMime(png) ?? '';
+    if (!mime) throw new Error('封面生成失败: 响应不是有效图片');
   } else if (item?.url) {
     // Some OpenAI-compatible gateways return url instead of b64_json; download to buffer
     // 保证「切换网关」时两种响应形态都可用
     let imgResp: Response;
     try {
-      imgResp = await fetch(item.url, { signal: AbortSignal.timeout(60_000) });
+      imgResp = await safeFetch(
+        item.url,
+        { signal: AbortSignal.timeout(60_000) },
+        { allowedPrivateOrigins: [new URL(cfg.imageEndpoint).origin] },
+      );
     } catch (err) {
       throw new Error(
         `封面生成失败: 下载生成图出错（${err instanceof Error ? err.message : String(err)}）`,
@@ -105,8 +117,16 @@ export async function generateCoverDataUrl(
     if (!imgResp.ok) {
       throw new Error(`封面生成失败: 下载生成图 HTTP ${imgResp.status}（${item.url.slice(0, 150)}）`);
     }
-    png = Buffer.from(await imgResp.arrayBuffer());
-    mime = imgResp.headers.get('content-type')?.split(';')[0] || 'image/png';
+    const declaredMime = imgResp.headers.get('content-type')?.split(';')[0].toLowerCase();
+    if (declaredMime && !declaredMime.startsWith('image/')) {
+      throw new Error(`封面生成失败: 下载结果不是图片（${declaredMime}）`);
+    }
+    png = await readResponseBytes(imgResp, MAX_GENERATED_IMAGE_BYTES);
+    mime = detectImageMime(png) ?? '';
+    if (!mime) throw new Error('封面生成失败: 下载结果不是有效图片');
+    if (declaredMime && declaredMime !== mime) {
+      throw new Error(`封面生成失败: 图片类型不匹配（${declaredMime} != ${mime}）`);
+    }
   } else {
     throw new Error(
       `封面生成失败: 响应缺少 b64_json/url（${JSON.stringify(json).slice(0, 300)}）`,

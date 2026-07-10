@@ -1,5 +1,9 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { generateCoverDataUrl, buildDailyCoverPrompt, extractH3Titles } from './cover';
+
+vi.mock('node:dns/promises', () => ({
+  lookup: vi.fn(async () => [{ address: '93.184.216.34', family: 4 }]),
+}));
 import { hasC2pa } from './png';
 
 describe('buildDailyCoverPrompt', () => {

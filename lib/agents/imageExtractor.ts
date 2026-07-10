@@ -1,3 +1,5 @@
+import { readResponseText, safeFetch } from '@/lib/net/safeFetch';
+
 export interface ImageResult {
   url: string;
   description: string;
@@ -22,7 +24,7 @@ export class ImageExtractor {
   async extractFromUrl(url: string): Promise<ImageResult | null> {
     try {
       const baseUrl = new URL(url);
-      const response = await fetch(baseUrl.toString(), {
+      const response = await safeFetch(baseUrl, {
         headers: {
           Accept: 'text/html,application/xhtml+xml',
           'User-Agent': USER_AGENT,
@@ -35,7 +37,17 @@ export class ImageExtractor {
         return null;
       }
 
-      const html = await response.text();
+      const contentType = response.headers.get('content-type')?.toLowerCase();
+      if (
+        contentType &&
+        !contentType.includes('text/html') &&
+        !contentType.includes('application/xhtml+xml')
+      ) {
+        console.warn(`ImageExtractor.extractFromUrl: 非 HTML 响应 (${contentType})`);
+        return null;
+      }
+
+      const html = await readResponseText(response, 2 * 1024 * 1024);
       return this.selectBestImage(this.extractImages(html, baseUrl));
     } catch (error) {
       console.error('ImageExtractor 失败:', error);

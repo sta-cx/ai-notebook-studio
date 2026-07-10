@@ -11,6 +11,9 @@
  */
 
 import { query } from '@/lib/db/client';
+import { detectImageMime, readResponseBytes, safeFetch } from '@/lib/net/safeFetch';
+
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
 // ────────────────────────────────────────────────────────────────────────────
 // Types
@@ -64,17 +67,22 @@ interface PublishResult {
 // Token 缓存（内存缓存，2小时有效）
 // ────────────────────────────────────────────────────────────────────────────
 
-let cachedToken: string | null = null;
-let tokenExpiresAt: number = 0;
+let cachedToken: { appId: string; value: string; expiresAt: number } | null = null;
 
-function isTokenValid(): boolean {
-  return !!cachedToken && Date.now() < tokenExpiresAt;
+function getCachedToken(appId: string): string | null {
+  if (!cachedToken || cachedToken.appId !== appId || Date.now() >= cachedToken.expiresAt) {
+    return null;
+  }
+  return cachedToken.value;
 }
 
-function cacheToken(token: string, expiresIn: number): void {
-  cachedToken = token;
+function cacheToken(appId: string, token: string, expiresIn: number): void {
   // 提前 5 分钟过期，避免边界问题
-  tokenExpiresAt = Date.now() + (expiresIn - 300) * 1000;
+  cachedToken = {
+    appId,
+    value: token,
+    expiresAt: Date.now() + Math.max(0, expiresIn - 300) * 1000,
+  };
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -94,9 +102,10 @@ export class WechatPublisher {
    */
   private async getAccessToken(): Promise<string> {
     // 优先使用缓存
-    if (isTokenValid() && cachedToken) {
-      this.token = cachedToken;
-      return cachedToken;
+    const cached = getCachedToken(this.config.appId);
+    if (cached) {
+      this.token = cached;
+      return cached;
     }
 
     const url = new URL('https://api.weixin.qq.com/cgi-bin/token');
@@ -111,7 +120,7 @@ export class WechatPublisher {
     const data: TokenResponse = await resp.json();
 
     if (data.access_token) {
-      cacheToken(data.access_token, data.expires_in ?? 7200);
+      cacheToken(this.config.appId, data.access_token, data.expires_in ?? 7200);
       this.token = data.access_token;
       return data.access_token;
     }
@@ -354,11 +363,14 @@ export class WechatPublisher {
     // base64 图片
     if (url.startsWith('data:image/')) {
       const base64 = url.split(',')[1];
-      return Buffer.from(base64, 'base64');
+      const buffer = Buffer.from(base64 ?? '', 'base64');
+      if (buffer.length > MAX_IMAGE_BYTES) throw new Error('图片超过 10 MB 限制');
+      if (!detectImageMime(buffer)) throw new Error('图片内容格式无效');
+      return buffer;
     }
 
     // 远程 URL
-    const resp = await fetch(url, {
+    const resp = await safeFetch(url, {
       headers: { 'User-Agent': 'Mozilla/5.0' },
       signal: AbortSignal.timeout(30000)
     });
@@ -367,7 +379,17 @@ export class WechatPublisher {
       throw new Error(`下载图片失败: ${url} (${resp.status})`);
     }
 
-    return Buffer.from(await resp.arrayBuffer());
+    const declaredType = resp.headers.get('content-type')?.split(';')[0].toLowerCase();
+    if (declaredType && !declaredType.startsWith('image/')) {
+      throw new Error(`下载图片失败: 响应类型不是图片 (${declaredType})`);
+    }
+    const buffer = await readResponseBytes(resp, MAX_IMAGE_BYTES);
+    const detectedType = detectImageMime(buffer);
+    if (!detectedType) throw new Error('下载图片失败: 图片内容格式无效');
+    if (declaredType && declaredType !== detectedType) {
+      throw new Error(`下载图片失败: 图片类型不匹配 (${declaredType} != ${detectedType})`);
+    }
+    return buffer;
   }
 
   private extractFilename(url: string): string {
