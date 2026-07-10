@@ -1,3 +1,6 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { markdownToWechatHtml, checkFormatterAvailable } from './format';
 
@@ -8,9 +11,25 @@ describe('checkFormatterAvailable', () => {
     const r = await checkFormatterAvailable('/nonexistent/format.py');
     expect(r.ok).toBe(false);
     expect(r.scriptPath).toBe('/nonexistent/format.py');
+    expect(r.source).toBe('explicit');
     expect(r.reason).toContain('/nonexistent/format.py');
     expect(r.reason).toContain('format_script_path');
     expect(r.reason).toContain('WECHAT_FORMATTER_SCRIPT');
+  });
+
+  it('目录不能被误判为可用的排版脚本', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ans-formatter-check-'));
+    try {
+      const r = await checkFormatterAvailable(dir);
+      expect(r).toMatchObject({
+        ok: false,
+        scriptPath: dir,
+        source: 'explicit',
+        reason: expect.stringContaining('不是普通文件'),
+      });
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
   });
 });
 

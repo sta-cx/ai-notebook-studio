@@ -1,4 +1,5 @@
 import { validate } from 'node-cron';
+import { resolvePublishDepsConfig, type ConfigValueSource } from '@/lib/publish/config';
 
 export interface SettingsView {
   ai: {
@@ -13,6 +14,10 @@ export interface SettingsView {
     endpoint: string;
     model: string;
     apiKeyMasked: string | null;
+  };
+  publish: {
+    formatScriptPath: string;
+    formatScriptPathSource: ConfigValueSource;
   };
   wechat?: {
     appId: string;
@@ -30,7 +35,10 @@ export function mask(s: string | null | undefined): string | null {
 }
 
 /** 由 DB map 构建（脱敏后的）settings 视图。 */
-export function buildSettingsView(db: Record<string, string>): SettingsView {
+export function buildSettingsView(
+  db: Record<string, string>,
+  env: Record<string, string | undefined> = process.env,
+): SettingsView {
   const schedule = db.cron_schedule ?? '';
   let valid = false;
   if (schedule) {
@@ -45,6 +53,7 @@ export function buildSettingsView(db: Record<string, string>): SettingsView {
   const wechatAppId = db.wechat_app_id;
   const wechatAppSecret = db.wechat_app_secret;
   const wechatAuthor = db.wechat_author;
+  const publishDeps = resolvePublishDepsConfig(db, env);
 
   return {
     ai: {
@@ -59,6 +68,10 @@ export function buildSettingsView(db: Record<string, string>): SettingsView {
       model: db.gpt_image_model ?? '',
       apiKeyMasked: mask(db.gpt_image_api_key),
     },
+    publish: {
+      formatScriptPath: publishDeps.formatScriptPath,
+      formatScriptPathSource: publishDeps.formatScriptPathSource,
+    },
     wechat: wechatAppId ? {
       appId: wechatAppId,
       appSecretMasked: mask(wechatAppSecret),
@@ -71,6 +84,7 @@ export function buildSettingsView(db: Record<string, string>): SettingsView {
 const UPDATABLE_AI = ['ai_base_url', 'ai_api_key', 'ai_auth_token', 'ai_model'] as const;
 const UPDATABLE_WECHAT = ['wechat_app_id', 'wechat_app_secret', 'wechat_author'] as const;
 const UPDATABLE_IMAGE = ['gpt_image_endpoint', 'gpt_image_api_key', 'gpt_image_model'] as const;
+const UPDATABLE_PUBLISH = ['format_script_path'] as const;
 
 /**
  * 解析 PUT body：只收集非空字符串字段（空串/缺省 = 不改）。
@@ -93,6 +107,10 @@ export function parseSettingsUpdate(body: Record<string, unknown>): {
     const v = body[key];
     if (typeof v === 'string' && v !== '') updates[key] = v;
   }
+  for (const key of UPDATABLE_PUBLISH) {
+    const v = body[key];
+    if (typeof v === 'string' && v !== '') updates[key] = v;
+  }
   const cron = body.cron_schedule;
   if (typeof cron === 'string' && cron !== '') {
     let ok = false;
@@ -105,4 +123,9 @@ export function parseSettingsUpdate(body: Record<string, unknown>): {
     updates.cron_schedule = cron;
   }
   return { updates };
+}
+
+/** null 表示显式删除可回落的配置覆盖；空串仍保持“不修改”语义。 */
+export function parseSettingsRemovals(body: Record<string, unknown>): string[] {
+  return body.format_script_path === null ? ['format_script_path'] : [];
 }

@@ -6,6 +6,7 @@ import {
   checkFormatterAvailable as defaultCheckFormatterAvailable,
   type FormatterAvailability,
 } from './format';
+import type { FormatterScriptSource } from './config';
 
 export type PublishPreflightCheckKey =
   | 'article'
@@ -16,12 +17,23 @@ export type PublishPreflightCheckKey =
 
 export type PublishPreflightSeverity = 'ok' | 'warning' | 'blocking';
 
+export interface FormatterPreflightContext {
+  required: boolean;
+  scriptPath: string;
+  source: FormatterScriptSource;
+}
+
+export interface PublishPreflightCheckContext {
+  formatter?: FormatterPreflightContext;
+}
+
 export interface PublishPreflightCheck {
   key: PublishPreflightCheckKey;
   label: string;
   severity: PublishPreflightSeverity;
   message: string;
   action?: string;
+  context?: PublishPreflightCheckContext;
 }
 
 export interface PublishPreflightResult {
@@ -69,8 +81,9 @@ function check(
   severity: PublishPreflightSeverity,
   message: string,
   action?: string,
+  context?: PublishPreflightCheckContext,
 ): PublishPreflightCheck {
-  return { key, label, severity, message, action };
+  return { key, label, severity, message, action, context };
 }
 
 function shouldCheckDailyReport(article: ArticleRow, content: string): boolean {
@@ -260,11 +273,21 @@ export async function runWechatPublishPreflight(
       formatter = await (deps.checkFormatterAvailable ?? defaultCheckFormatterAvailable)();
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      formatter = { ok: false, scriptPath: '', reason: message };
+      formatter = { ok: false, scriptPath: '', source: 'default', reason: message };
     }
 
+    const formatterContext = {
+      formatter: {
+        required: true,
+        scriptPath: formatter.scriptPath,
+        source: formatter.source,
+      },
+    };
+
     if (formatter.ok) {
-      checks.push(check('formatter', '微信排版工具', 'ok', '微信排版工具可用'));
+      checks.push(
+        check('formatter', '微信排版工具', 'ok', '微信排版工具可用', undefined, formatterContext),
+      );
     } else {
       checks.push(
         check(
@@ -273,6 +296,7 @@ export async function runWechatPublishPreflight(
           'blocking',
           formatter.reason || '非 HTML 正文需要可用的微信公众号排版工具',
           '请配置可用的 format_script_path 或 WECHAT_FORMATTER_SCRIPT。',
+          formatterContext,
         ),
       );
     }

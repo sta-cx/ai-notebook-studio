@@ -1,11 +1,15 @@
 import { describe, it, expect } from 'vitest';
-import { getAllConfig, upsertConfig, upsertMany } from './appConfig';
+import { deleteMany, getAllConfig, upsertConfig, upsertMany } from './appConfig';
 
 const hasDb = process.env.RUN_INTEGRATION_TESTS === '1' && !!process.env.DATABASE_URL;
 
 describe('appConfig pure guards', () => {
   it('upsertMany on empty object is a no-op', async () => {
     await expect(upsertMany({})).resolves.toBeUndefined();
+  });
+
+  it('deleteMany on empty array is a no-op', async () => {
+    await expect(deleteMany([])).resolves.toBeUndefined();
   });
 });
 
@@ -21,6 +25,9 @@ describe.skipIf(!hasDb)('appConfig (integration)', () => {
     const all = await getAllConfig();
     expect(all.unit_a).toBe('a');
     expect(all.unit_b).toBe('b');
+
+    await deleteMany(['unit_a']);
+    expect((await getAllConfig()).unit_a).toBeUndefined();
 
     // 清理
     const { Pool } = await import('pg');

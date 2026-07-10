@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Clock3,
   ExternalLink,
+  FileCode2,
   FlaskConical,
   LoaderCircle,
   RefreshCw,
@@ -14,10 +15,15 @@ import {
 } from 'lucide-react';
 import type { PublishHistoryRow } from '@/lib/db/types';
 import type {
+  FormatterPreflightContext,
   PublishPreflightCheck,
   PublishPreflightResult,
   PublishPreflightSeverity,
 } from '@/lib/publish/preflight';
+import {
+  formatterSourceLabel,
+  getFormatterPreflightContext,
+} from '@/lib/publish/preflightDisplay';
 import { apiGet, apiPost, ApiClientError } from '@/lib/client/api';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -150,6 +156,7 @@ export function WechatPublishControl({
       if (preflightResult.status === 'fulfilled') {
         setPreflight(preflightResult.value);
       } else {
+        setPreflight(null);
         setError(errorMessage(preflightResult.reason, '发布状态加载失败'));
       }
       setLoading(false);
@@ -217,6 +224,7 @@ export function WechatPublishControl({
     if (preflight.warnings.length > 0) return { label: '可发布，有警告', variant: 'secondary' as const };
     return { label: '可发布', variant: 'default' as const };
   }, [dirty, loading, preflight]);
+  const formatterContext = useMemo(() => getFormatterPreflightContext(preflight), [preflight]);
 
   const runDryRun = async () => {
     if (dirty || runningDryRun || publishing) return;
@@ -362,6 +370,7 @@ export function WechatPublishControl({
               ))}
             </div>
           ) : null}
+          {formatterContext ? <FormatterContextPanel context={formatterContext} /> : null}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>
               取消
@@ -388,7 +397,39 @@ function PreflightCheckRow({ check }: { check: PublishPreflightCheck }) {
         </div>
         <p className="mt-1 break-words text-sm text-muted-foreground">{check.message}</p>
         {check.action && <p className="mt-1 break-words text-xs text-muted-foreground">{check.action}</p>}
+        {check.context?.formatter ? (
+          <FormatterContextDetails context={check.context.formatter} />
+        ) : null}
       </div>
+    </div>
+  );
+}
+
+function FormatterContextDetails({ context }: { context: FormatterPreflightContext }) {
+  return (
+    <div className="mt-2 grid gap-1 rounded-md bg-muted/50 px-2 py-2 text-xs text-muted-foreground sm:grid-cols-[auto_minmax(0,1fr)]">
+      <span className="inline-flex items-center gap-1 font-medium text-foreground">
+        <FileCode2 className="h-3.5 w-3.5" />
+        {context.required ? '发布前将调用排版器' : '无需调用排版器'}
+      </span>
+      <span className="min-w-0 break-all">
+        来源：{formatterSourceLabel(context.source)} · 路径：{context.scriptPath || '未解析'}
+      </span>
+    </div>
+  );
+}
+
+function FormatterContextPanel({ context }: { context: FormatterPreflightContext }) {
+  return (
+    <div className="rounded-md border bg-muted/40 px-3 py-2 text-sm">
+      <p className="inline-flex items-center gap-2 font-medium">
+        <FileCode2 className="h-4 w-4" />
+        本地排版器
+      </p>
+      <p className="mt-1 break-all text-muted-foreground">
+        {context.required ? '本次发布会先转换 Markdown。' : '本次发布无需转换。'}
+        来源：{formatterSourceLabel(context.source)}；路径：{context.scriptPath || '未解析'}。
+      </p>
     </div>
   );
 }

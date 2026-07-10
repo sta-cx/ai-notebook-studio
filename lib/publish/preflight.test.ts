@@ -91,6 +91,7 @@ function makeDeps(
     checkFormatterAvailable: vi.fn(async () => ({
       ok: true,
       scriptPath: '/tmp/wechat-format.py',
+      source: 'explicit' as const,
     })),
   };
 }
@@ -204,6 +205,7 @@ describe('runWechatPublishPreflight', () => {
     const checkFormatterAvailable = vi.fn(async () => ({
       ok: false,
       scriptPath: '/missing/wechat-format.py',
+      source: 'env' as const,
       reason: '排版脚本不存在',
     }));
 
@@ -219,6 +221,13 @@ describe('runWechatPublishPreflight', () => {
         key: 'formatter',
         severity: 'blocking',
         message: '排版脚本不存在',
+        context: {
+          formatter: {
+            required: true,
+            scriptPath: '/missing/wechat-format.py',
+            source: 'env',
+          },
+        },
       }),
     );
   });
@@ -227,6 +236,7 @@ describe('runWechatPublishPreflight', () => {
     const checkFormatterAvailable = vi.fn(async () => ({
       ok: false,
       scriptPath: '/missing/wechat-format.py',
+      source: 'default' as const,
       reason: '排版脚本不存在',
     }));
 
@@ -255,6 +265,7 @@ describe('runWechatPublishPreflight', () => {
     const checkFormatterAvailable = vi.fn(async () => ({
       ok: false,
       scriptPath: '/missing/wechat-format.py',
+      source: 'default' as const,
       reason: '排版脚本不存在',
     }));
 
@@ -283,6 +294,7 @@ describe('runWechatPublishPreflight', () => {
     const checkFormatterAvailable = vi.fn(async () => ({
       ok: false,
       scriptPath: '/missing/wechat-format.py',
+      source: 'default' as const,
       reason: '排版脚本不存在',
     }));
 
@@ -480,6 +492,7 @@ describe('runWechatPublishPreflight', () => {
     const checkFormatterAvailable = vi.fn(async () => ({
       ok: false,
       scriptPath: '/missing/wechat-format.py',
+      source: 'default' as const,
       reason: '排版脚本不存在',
     }));
     const result = await runWechatPublishPreflight({

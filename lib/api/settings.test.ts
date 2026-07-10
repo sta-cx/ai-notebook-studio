@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { mask, buildSettingsView, parseSettingsUpdate } from './settings';
+import {
+  mask,
+  buildSettingsView,
+  parseSettingsRemovals,
+  parseSettingsUpdate,
+} from './settings';
 
 describe('mask', () => {
   it('null/empty → null', () => {
@@ -62,6 +67,21 @@ describe('buildSettingsView', () => {
     expect(v.image.model).toBe('');
     expect(v.image.apiKeyMasked).toBeNull();
   });
+
+  it('publish formatter 配置返回有效路径与来源', () => {
+    const v = buildSettingsView(
+      { format_script_path: '/db/wechat-format.py' },
+      { WECHAT_FORMATTER_SCRIPT: '/env/wechat-format.py' },
+    );
+    expect(v.publish.formatScriptPath).toBe('/db/wechat-format.py');
+    expect(v.publish.formatScriptPathSource).toBe('app_config');
+  });
+
+  it('publish formatter 缺省时回落到环境变量', () => {
+    const v = buildSettingsView({}, { WECHAT_FORMATTER_SCRIPT: '/env/wechat-format.py' });
+    expect(v.publish.formatScriptPath).toBe('/env/wechat-format.py');
+    expect(v.publish.formatScriptPathSource).toBe('env');
+  });
 });
 
 describe('parseSettingsUpdate', () => {
@@ -104,5 +124,22 @@ describe('parseSettingsUpdate', () => {
       gpt_image_api_key: 'sk-new',
       gpt_image_model: 'gpt-image-3',
     });
+  });
+
+  it('collects format_script_path for local WeChat formatter configuration', () => {
+    const r = parseSettingsUpdate({
+      format_script_path: '/Users/me/.ai-notebook-studio/wechat-format.py',
+    });
+    expect(r.updates).toEqual({
+      format_script_path: '/Users/me/.ai-notebook-studio/wechat-format.py',
+    });
+  });
+});
+
+describe('parseSettingsRemovals', () => {
+  it('uses null to reset the formatter path override', () => {
+    expect(parseSettingsRemovals({ format_script_path: null })).toEqual(['format_script_path']);
+    expect(parseSettingsRemovals({ format_script_path: '' })).toEqual([]);
+    expect(parseSettingsRemovals({ format_script_path: '/custom/format.py' })).toEqual([]);
   });
 });

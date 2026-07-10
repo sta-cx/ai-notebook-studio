@@ -27,3 +27,10 @@ export async function upsertMany(entries: Record<string, string>): Promise<void>
     await upsertConfig(k, v);
   }
 }
+
+/** 删除配置项，使配置解析重新回落到环境变量或内置默认值。 */
+export async function deleteMany(keys: string[]): Promise<void> {
+  for (const key of keys) {
+    await query('DELETE FROM app_config WHERE key = $1', [key]);
+  }
+}

@@ -1,7 +1,11 @@
 import { z } from 'zod';
 import { ok, handleRoute, ApiError } from '@/lib/api/respond';
-import { getAllConfig, upsertMany } from '@/lib/db/appConfig';
-import { buildSettingsView, parseSettingsUpdate } from '@/lib/api/settings';
+import { deleteMany, getAllConfig, upsertMany } from '@/lib/db/appConfig';
+import {
+  buildSettingsView,
+  parseSettingsRemovals,
+  parseSettingsUpdate,
+} from '@/lib/api/settings';
 import { invalidateAiConfigCache } from '@/lib/ai';
 
 export function GET() {
@@ -15,9 +19,11 @@ export function PUT(req: Request) {
     const parsed = Body.safeParse(await req.json().catch(() => ({})));
     if (!parsed.success) throw new ApiError('VALIDATION_ERROR', '请求体必须是 JSON 对象');
     const { updates, cronError } = parseSettingsUpdate(parsed.data);
+    const removals = parseSettingsRemovals(parsed.data);
     if (cronError) throw new ApiError('VALIDATION_ERROR', cronError);
-    if (Object.keys(updates).length) {
+    if (Object.keys(updates).length || removals.length) {
       await upsertMany(updates);
+      await deleteMany(removals);
       invalidateAiConfigCache(); // 让新配置立即热生效（不等 TTL）
     }
     return ok(buildSettingsView(await getAllConfig()));

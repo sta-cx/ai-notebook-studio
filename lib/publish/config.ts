@@ -16,12 +16,16 @@ export const PUBLISH_CONFIG_KEYS = {
 const DEFAULT_IMAGE_ENDPOINT = 'https://api.openai.com/v1/images/generations';
 const DEFAULT_IMAGE_MODEL = 'gpt-image-2';
 
+export type ConfigValueSource = 'app_config' | 'env' | 'default';
+export type FormatterScriptSource = ConfigValueSource | 'explicit';
+
 export interface PublishDepsConfig {
   imageEndpoint: string;
   /** 无默认值；缺失时由调用方给出可操作错误 */
   imageApiKey?: string;
   imageModel: string;
   formatScriptPath: string;
+  formatScriptPathSource: ConfigValueSource;
 }
 
 /** Default formatter probe path for local self-hosted installs. */
@@ -40,14 +44,29 @@ export function resolvePublishDepsConfig(
     const fromEnv = env[envKey];
     return fromEnv && fromEnv !== '' ? fromEnv : undefined;
   };
+  const pickWithSource = (
+    dbKey: string,
+    envKey: string,
+    defaultValue: string,
+  ): { value: string; source: ConfigValueSource } => {
+    const fromDb = db[dbKey];
+    if (fromDb && fromDb !== '') return { value: fromDb, source: 'app_config' };
+    const fromEnv = env[envKey];
+    if (fromEnv && fromEnv !== '') return { value: fromEnv, source: 'env' };
+    return { value: defaultValue, source: 'default' };
+  };
+  const formatter = pickWithSource(
+    PUBLISH_CONFIG_KEYS.formatScriptPath,
+    'WECHAT_FORMATTER_SCRIPT',
+    defaultFormatScriptPath(),
+  );
   return {
     imageEndpoint:
       pick(PUBLISH_CONFIG_KEYS.imageEndpoint, 'GPT_IMAGE_ENDPOINT') ?? DEFAULT_IMAGE_ENDPOINT,
     imageApiKey: pick(PUBLISH_CONFIG_KEYS.imageApiKey, 'GPT_IMAGE_API_KEY'),
     imageModel: pick(PUBLISH_CONFIG_KEYS.imageModel, 'GPT_IMAGE_MODEL') ?? DEFAULT_IMAGE_MODEL,
-    formatScriptPath:
-      pick(PUBLISH_CONFIG_KEYS.formatScriptPath, 'WECHAT_FORMATTER_SCRIPT') ??
-      defaultFormatScriptPath(),
+    formatScriptPath: formatter.value,
+    formatScriptPathSource: formatter.source,
   };
 }
 

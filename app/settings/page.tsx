@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { RssSourceRow } from '@/lib/db/types';
 import { apiGet, apiPost, apiPut, apiPatch, apiDelete, ApiClientError } from '@/lib/client/api';
+import type { ConfigValueSource, FormatterScriptSource } from '@/lib/publish/config';
+import { formatterSourceLabel } from '@/lib/publish/preflightDisplay';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -20,7 +22,15 @@ interface SettingsView {
   ai: { baseUrl: string; model: string; apiKeyMasked: string | null; authMasked: string | null };
   cron: { schedule: string; valid: boolean };
   image: { endpoint: string; model: string; apiKeyMasked: string | null };
+  publish: { formatScriptPath: string; formatScriptPathSource: ConfigValueSource };
   wechat?: { appId: string; appSecretMasked: string | null; author: string; enabled: boolean };
+}
+
+interface FormatterTestResponse {
+  ok: boolean;
+  message: string;
+  scriptPath: string;
+  source: FormatterScriptSource;
 }
 
 const CRON_PRESETS = [
@@ -59,7 +69,11 @@ export default function SettingsPage() {
   const [wechatAppId, setWechatAppId] = useState('');
   const [wechatAppSecret, setWechatAppSecret] = useState('');
   const [wechatAuthor, setWechatAuthor] = useState('');
+  const [formatScriptPath, setFormatScriptPath] = useState('');
   const [wechatSaving, setWechatSaving] = useState(false);
+  const [formatterResetting, setFormatterResetting] = useState(false);
+  const [formatterTesting, setFormatterTesting] = useState(false);
+  const [formatterTestResult, setFormatterTestResult] = useState<string | null>(null);
 
   // 生图模型（封面生成；脱敏占位，key 留空=不改）
   const [imgEndpoint, setImgEndpoint] = useState('');
@@ -89,6 +103,7 @@ export default function SettingsPage() {
       setWechatAppId(viewData.wechat?.appId || '');
       setWechatAppSecret('');
       setWechatAuthor(viewData.wechat?.author || '');
+      setFormatScriptPath(viewData.publish.formatScriptPath);
       setImgEndpoint(viewData.image.endpoint);
       setImgModel(viewData.image.model);
       setImgApiKey('');
@@ -210,13 +225,18 @@ export default function SettingsPage() {
     setNotice(null);
     try {
       const body: Record<string, string> = {};
+      const nextFormatScriptPath = formatScriptPath.trim();
       if (wechatAppId !== (view?.wechat?.appId ?? '')) body.wechat_app_id = wechatAppId;
       if (wechatAppSecret !== '') body.wechat_app_secret = wechatAppSecret;
       if (wechatAuthor !== (view?.wechat?.author ?? '')) body.wechat_author = wechatAuthor;
+      if (nextFormatScriptPath && nextFormatScriptPath !== (view?.publish.formatScriptPath ?? '')) {
+        body.format_script_path = nextFormatScriptPath;
+      }
       if (Object.keys(body).length) {
         const updated = await apiPut<SettingsView>('/api/settings', body);
         setView(updated);
         setWechatAppSecret('');
+        setFormatScriptPath(updated.publish.formatScriptPath);
         setNotice('微信公众号配置已保存，可立即使用。');
       } else {
         setNotice('无变更。');
@@ -225,6 +245,45 @@ export default function SettingsPage() {
       setError(e instanceof ApiClientError ? e.message : '保存失败');
     } finally {
       setWechatSaving(false);
+    }
+  };
+
+  const runFormatterTest = async () => {
+    setFormatterTesting(true);
+    setFormatterTestResult('测试中…');
+    setError(null);
+    try {
+      const result = await apiPost<FormatterTestResponse>('/api/settings/test-formatter', {
+        scriptPath: formatScriptPath.trim(),
+      });
+      const prefix = result.ok ? '✓' : '✗';
+      setFormatterTestResult(
+        `${prefix} ${result.message}（${formatterSourceLabel(result.source)}：${result.scriptPath || '未解析'}）`,
+      );
+    } catch (e) {
+      setFormatterTestResult(`✗ ${e instanceof ApiClientError ? e.message : '测试失败'}`);
+    } finally {
+      setFormatterTesting(false);
+    }
+  };
+
+  const resetFormatterPath = async () => {
+    if (view?.publish.formatScriptPathSource !== 'app_config') return;
+    setFormatterResetting(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const updated = await apiPut<SettingsView>('/api/settings', {
+        format_script_path: null,
+      });
+      setView(updated);
+      setFormatScriptPath(updated.publish.formatScriptPath);
+      setFormatterTestResult(null);
+      setNotice('已移除 Settings 路径覆盖，当前使用环境变量或默认路径。');
+    } catch (e) {
+      setError(e instanceof ApiClientError ? e.message : '恢复失败');
+    } finally {
+      setFormatterResetting(false);
     }
   };
 
@@ -441,9 +500,50 @@ export default function SettingsPage() {
                   placeholder="如 学习AI笔记本"
                 />
               </div>
-              <Button onClick={saveWechat} disabled={wechatSaving}>
-                {wechatSaving ? '保存中…' : '保存'}
-              </Button>
+              <div className="space-y-1.5">
+                <Label htmlFor="wx-format-script">Markdown 排版脚本路径</Label>
+                <Input
+                  id="wx-format-script"
+                  value={formatScriptPath}
+                  onChange={(e) => setFormatScriptPath(e.target.value)}
+                  placeholder="如 /Users/me/.ai-notebook-studio/wechat-format.py"
+                  className="font-mono"
+                />
+                <p className="text-xs text-muted-foreground">
+                  当前来源：{view ? formatterSourceLabel(view.publish.formatScriptPathSource) : '读取中'}。
+                  脚本保留在本地，不随项目提交；留空不会覆盖现有有效路径，如需回落请使用恢复按钮。
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  onClick={saveWechat}
+                  disabled={wechatSaving || formatterResetting || formatterTesting}
+                >
+                  {wechatSaving ? '保存中…' : '保存'}
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={runFormatterTest}
+                  disabled={formatterTesting || formatterResetting || wechatSaving}
+                >
+                  {formatterTesting ? '测试中…' : '测试排版器'}
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={resetFormatterPath}
+                  disabled={
+                    formatterResetting ||
+                    wechatSaving ||
+                    formatterTesting ||
+                    view?.publish.formatScriptPathSource !== 'app_config'
+                  }
+                >
+                  {formatterResetting ? '恢复中…' : '恢复环境/默认路径'}
+                </Button>
+                {formatterTestResult && (
+                  <span className="min-w-0 break-all text-sm">{formatterTestResult}</span>
+                )}
+              </div>
             </CardContent>
           </Card>
 
