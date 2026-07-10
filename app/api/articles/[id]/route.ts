@@ -1,11 +1,12 @@
 import { z } from 'zod';
 import { ok, handleRoute, ApiError } from '@/lib/api/respond';
 import { getArticle, updateArticle, deleteArticle } from '@/lib/db/articles';
+import { parseEntityId } from '@/lib/api/query';
 
 export function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   return handleRoute(async () => {
     const { id } = await params;
-    const a = await getArticle(Number(id));
+    const a = await getArticle(parseEntityId(id));
     if (!a) throw new ApiError('NOT_FOUND', '文章不存在');
     return ok(a);
   });
@@ -32,7 +33,7 @@ export function PATCH(req: Request, { params }: { params: Promise<{ id: string }
     const { id } = await params;
     const parsed = Patch.safeParse(await req.json().catch(() => ({})));
     if (!parsed.success) throw new ApiError('VALIDATION_ERROR', '参数无效');
-    const updated = await updateArticle(Number(id), parsed.data);
+    const updated = await updateArticle(parseEntityId(id), parsed.data);
     if (!updated) throw new ApiError('NOT_FOUND', '文章不存在');
     return ok(updated);
   });
@@ -41,7 +42,7 @@ export function PATCH(req: Request, { params }: { params: Promise<{ id: string }
 export function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   return handleRoute(async () => {
     const { id } = await params;
-    await deleteArticle(Number(id));
+    await deleteArticle(parseEntityId(id));
     return ok({ ok: true });
   });
 }

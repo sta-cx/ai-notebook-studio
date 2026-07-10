@@ -7,8 +7,8 @@ import { generateArticle } from '@/lib/agents/writer';
 import { getProvider, AiProviderError } from '@/lib/ai';
 
 const Body = z.object({
-  topicId: z.number().int(),
-  columnId: z.number().int(),
+  topicId: z.number().int().positive(),
+  columnId: z.number().int().positive(),
   type: z.string().min(1),
 });
 
