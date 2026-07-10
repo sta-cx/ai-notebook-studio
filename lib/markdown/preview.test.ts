@@ -55,6 +55,34 @@ const ok = true;
     expect(blocks[0]).toMatchObject({ type: 'callout', kind: 'intro' });
     expect(blocks[1]).toMatchObject({ type: 'paragraph' });
   });
+
+  it('parses fenced code info strings without stalling the preview', () => {
+    const blocks = parseMarkdownPreview(`\`\`\`ts title=demo
+const ok = true;
+\`\`\`
+
+正文`);
+
+    expect(blocks).toEqual([
+      { type: 'code', language: 'ts', value: 'const ok = true;' },
+      { type: 'paragraph', children: [{ type: 'text', value: '正文' }] },
+    ]);
+  });
+
+  it('supports longer and tilde code fences', () => {
+    const blocks = parseMarkdownPreview(`\`\`\`\`js
+const ticks = true;
+\`\`\`\`
+
+~~~python extra
+print('ok')
+~~~`);
+
+    expect(blocks).toMatchObject([
+      { type: 'code', language: 'js', value: 'const ticks = true;' },
+      { type: 'code', language: 'python', value: "print('ok')" },
+    ]);
+  });
 });
 
 describe('parseInlineMarkdown', () => {

@@ -16,6 +16,12 @@ export type MarkdownBlock =
   | { type: 'table'; header: InlineNode[][]; rows: InlineNode[][][] }
   | { type: 'callout'; kind: 'intro' | 'end'; children: InlineNode[] };
 
+interface FenceOpening {
+  marker: '`' | '~';
+  length: number;
+  language: string | null;
+}
+
 export function parseMarkdownPreview(markdown: string): MarkdownBlock[] {
   const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
   const blocks: MarkdownBlock[] = [];
@@ -28,16 +34,16 @@ export function parseMarkdownPreview(markdown: string): MarkdownBlock[] {
       continue;
     }
 
-    const fence = line.match(/^\s*```([^\s`]*)\s*$/);
+    const fence = parseFenceOpening(line);
     if (fence) {
       const body: string[] = [];
       i += 1;
-      while (i < lines.length && !/^\s*```\s*$/.test(lines[i] ?? '')) {
+      while (i < lines.length && !isFenceClosing(lines[i] ?? '', fence)) {
         body.push(lines[i] ?? '');
         i += 1;
       }
       if (i < lines.length) i += 1;
-      blocks.push({ type: 'code', language: fence[1] || null, value: body.join('\n') });
+      blocks.push({ type: 'code', language: fence.language, value: body.join('\n') });
       continue;
     }
 
@@ -279,7 +285,7 @@ function splitTableRow(line: string): string[] {
 function isSpecialLine(lines: string[], index: number): boolean {
   const line = lines[index] ?? '';
   return (
-    /^\s*```/.test(line) ||
+    parseFenceOpening(line) !== null ||
     /^\s*:::(intro|end)\b/.test(line) ||
     isTableStart(lines, index) ||
     /^\s{0,3}#{1,6}\s+/.test(line) ||
@@ -287,6 +293,26 @@ function isSpecialLine(lines: string[], index: number): boolean {
     /^\s{0,3}>\s?/.test(line) ||
     parseListLine(line) !== null
   );
+}
+
+function parseFenceOpening(line: string): FenceOpening | null {
+  const match = line.match(/^\s{0,3}(`{3,}|~{3,})(.*)$/);
+  if (!match) return null;
+
+  const fence = match[1];
+  const info = match[2].trim();
+  if (fence[0] === '`' && info.includes('`')) return null;
+
+  return {
+    marker: fence[0] as '`' | '~',
+    length: fence.length,
+    language: info.split(/\s+/, 1)[0] || null,
+  };
+}
+
+function isFenceClosing(line: string, opening: FenceOpening): boolean {
+  const match = line.match(/^\s{0,3}(`+|~+)\s*$/);
+  return !!match && match[1][0] === opening.marker && match[1].length >= opening.length;
 }
 
 function tryParseBracket(
