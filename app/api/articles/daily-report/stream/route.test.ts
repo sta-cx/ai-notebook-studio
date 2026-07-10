@@ -1,6 +1,5 @@
-import type { NextRequest } from 'next/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { GET } from './route';
+import { POST } from './route';
 
 const mocks = vi.hoisted(() => ({
   agentGenerate: vi.fn(),
@@ -70,7 +69,15 @@ async function flushUnhandledRejections() {
   });
 }
 
-describe('GET /api/articles/daily-report/stream', () => {
+function createRequest(body: unknown = { date: '2099-01-02' }): Request {
+  return new Request('http://localhost/api/articles/daily-report/stream', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+describe('POST /api/articles/daily-report/stream', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.getProvider.mockReturnValue({});
@@ -86,9 +93,7 @@ describe('GET /api/articles/daily-report/stream', () => {
 
     process.on('unhandledRejection', onUnhandledRejection);
     try {
-      const response = await GET({
-        nextUrl: new URL('http://localhost/api/articles/daily-report/stream?date=2099-01-02'),
-      } as NextRequest);
+      const response = await POST(createRequest());
 
       expect(mocks.runDailyReportJob).toHaveBeenCalledTimes(1);
       await response.body?.cancel();
@@ -99,5 +104,27 @@ describe('GET /api/articles/daily-report/stream', () => {
     } finally {
       process.off('unhandledRejection', onUnhandledRejection);
     }
+  });
+
+  it('rejects impossible calendar dates before starting a job', async () => {
+    const response = await POST(createRequest({ date: '2099-02-30' }));
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({
+      error: { code: 'VALIDATION_ERROR' },
+    });
+    expect(mocks.runDailyReportJob).not.toHaveBeenCalled();
+  });
+
+  it('rejects malformed request bodies before starting a job', async () => {
+    const response = await POST(
+      new Request('http://localhost/api/articles/daily-report/stream', {
+        method: 'POST',
+        body: '{',
+      }),
+    );
+
+    expect(response.status).toBe(400);
+    expect(mocks.runDailyReportJob).not.toHaveBeenCalled();
   });
 });

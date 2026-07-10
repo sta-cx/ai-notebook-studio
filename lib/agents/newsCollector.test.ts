@@ -12,7 +12,7 @@ describe('NewsCollector', () => {
   });
 
   it('从 AIhot 精选 + RSS 源采集新闻', async () => {
-    vi.mocked(aihot.fetchAihot).mockResolvedValue([
+    vi.mocked(aihot.fetchAihotForDate).mockResolvedValue([
       { title: 'News 1', summary: 'Summary 1', url: 'https://a.com', source: 'aihot', publishTime: '2026-06-19', rawContent: 'Summary 1' },
     ]);
     vi.mocked(aihot.fetchAihotAllNews).mockResolvedValue([]);
@@ -23,13 +23,15 @@ describe('NewsCollector', () => {
     const collector = new NewsCollector();
     const result = await collector.collect('2026-06-19');
 
+    expect(aihot.fetchAihotForDate).toHaveBeenCalledWith('2026-06-19', 'selected');
+    expect(rss.fetchRssSources).toHaveBeenCalledWith('2026-06-19');
     expect(result).toHaveLength(2);
     expect(result[0].title).toBe('News 1');
     expect(result[1].title).toBe('News 2');
   });
 
   it('自动去重相同 URL 的新闻', async () => {
-    vi.mocked(aihot.fetchAihot).mockResolvedValue([
+    vi.mocked(aihot.fetchAihotForDate).mockResolvedValue([
       { title: 'Duplicate', url: 'https://same.com', summary: 'A', source: 'aihot', publishTime: '2026-06-19', rawContent: 'A' },
     ]);
     vi.mocked(aihot.fetchAihotAllNews).mockResolvedValue([

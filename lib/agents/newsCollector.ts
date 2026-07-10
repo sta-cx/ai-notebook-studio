@@ -1,4 +1,4 @@
-import { fetchAihot, fetchAihotAllNews } from '../sources/aihot';
+import { fetchAihotAllNews, fetchAihotForDate } from '../sources/aihot';
 import { fetchRssSources } from '../sources/rss';
 import { deduplicateNews } from '../utils/dedupe';
 
@@ -19,7 +19,7 @@ export class NewsCollector {
   async collect(date: string): Promise<NewsCandidate[]> {
     // 1. 并行调用所有信息源
     const [aihotPicked, aihotAll, rssItems] = await Promise.all([
-      fetchAihot({ sinceHours: 24, take: 50 }),
+      fetchAihotForDate(date, 'selected'),
       fetchAihotAllNews(date),
       fetchRssSources(date),
     ]);

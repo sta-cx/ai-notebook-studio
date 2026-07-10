@@ -1,8 +1,11 @@
 import type { NormalizedItem } from './types';
+import { getDailyReportDateRange } from '@/lib/agents/dailyReportDate';
 
 // /api/public/* 走 nginx UA 黑名单，必须带浏览器 UA，否则 403。
 const UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+const FETCH_TIMEOUT_MS = 15_000;
+const MAX_DATE_PAGES = 25;
 
 interface AihotRaw {
   title: string;
@@ -12,6 +15,12 @@ interface AihotRaw {
   publishedAt?: string;
   summary?: string;
   score?: number;
+}
+
+interface AihotResponse {
+  items?: AihotRaw[];
+  hasNext?: boolean;
+  nextCursor?: string;
 }
 
 /** aihot 条目归一为 NormalizedItem（纯函数）。aihot 自带 summary + score，无需再走 AI。 */
@@ -36,11 +45,45 @@ export async function fetchAihot(
   const since = new Date(Date.now() - (opts.sinceHours ?? 24) * 3600_000).toISOString();
   const res = await fetch(
     `${base}/api/public/items?mode=selected&since=${encodeURIComponent(since)}&take=${take}`,
-    { headers: { 'User-Agent': UA } },
+    { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) },
   );
   if (!res.ok) throw new Error(`aihot 抓取失败: HTTP ${res.status}`);
-  const data = (await res.json()) as { items?: AihotRaw[] };
+  const data = (await res.json()) as AihotResponse;
   return (data.items ?? []).map(mapAihotItem);
+}
+
+export async function fetchAihotForDate(
+  date: string,
+  mode: 'selected' | 'all' = 'selected',
+): Promise<NormalizedItem[]> {
+  const base = process.env.AIHOT_API_BASE ?? 'https://aihot.virxact.com';
+  const { start, end } = getDailyReportDateRange(date);
+  const collected: NormalizedItem[] = [];
+  let cursor: string | undefined;
+
+  for (let page = 0; page < MAX_DATE_PAGES; page++) {
+    const url = new URL('/api/public/items', base);
+    url.searchParams.set('mode', mode);
+    url.searchParams.set('since', start);
+    url.searchParams.set('take', '100');
+    if (cursor) url.searchParams.set('cursor', cursor);
+
+    const res = await fetch(url, {
+      headers: { 'User-Agent': UA },
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+    if (!res.ok) throw new Error(`aihot 抓取失败: HTTP ${res.status}`);
+
+    const data = (await res.json()) as AihotResponse;
+    const pageItems = (data.items ?? []).map(mapAihotItem);
+    collected.push(...pageItems.filter((item) => isWithinRange(item.publishTime, start, end)));
+
+    if (!data.hasNext || !data.nextCursor) return collected;
+    cursor = data.nextCursor;
+  }
+
+  console.warn(`[aihot] ${date} ${mode} 数据超过 ${MAX_DATE_PAGES} 页，结果可能不完整`);
+  return collected;
 }
 
 /**
@@ -48,26 +91,16 @@ export async function fetchAihot(
  * @param date YYYY-MM-DD 格式
  */
 export async function fetchAihotAllNews(date: string): Promise<NormalizedItem[]> {
-  const base = process.env.AIHOT_API_BASE ?? 'https://aihot.virxact.com';
-
-  // 构造时间范围：date 当天 00:00 起
-  const startOfDay = new Date(date + 'T00:00:00Z');
-
   try {
-    const res = await fetch(
-      `${base}/api/public/items?mode=all&since=${encodeURIComponent(startOfDay.toISOString())}&take=100`,
-      { headers: { 'User-Agent': UA } }
-    );
-
-    if (!res.ok) {
-      console.warn(`AIhot 全量 API 返回 ${res.status}，降级为空`);
-      return [];
-    }
-
-    const data = await res.json() as { items?: AihotRaw[] };
-    return (data.items ?? []).map(mapAihotItem);
+    return await fetchAihotForDate(date, 'all');
   } catch (error) {
     console.error('fetchAihotAllNews 失败:', error);
     return [];
   }
+}
+
+function isWithinRange(publishTime: string | undefined, start: string, end: string): boolean {
+  if (!publishTime) return false;
+  const timestamp = new Date(publishTime).getTime();
+  return timestamp >= new Date(start).getTime() && timestamp < new Date(end).getTime();
 }

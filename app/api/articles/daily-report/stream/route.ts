@@ -1,4 +1,3 @@
-import type { NextRequest } from 'next/server';
 import { DailyReportAgent } from '@/lib/agents/dailyReport';
 import { isValidDailyReportDate, resolveDailyReportDate } from '@/lib/agents/dailyReportDate';
 import { runDailyReportJob, type DailyReportJobEvent } from '@/lib/agents/dailyReportJob';
@@ -13,8 +12,34 @@ import {
 
 const encoder = new TextEncoder();
 
-export async function GET(req: NextRequest): Promise<Response> {
-  const targetDate = resolveDailyReportDate(req.nextUrl.searchParams.get('date'));
+export async function POST(req: Request): Promise<Response> {
+  let requestedDate: string | undefined;
+  try {
+    const rawBody = await req.text();
+    if (rawBody.trim()) {
+      const body = JSON.parse(rawBody) as unknown;
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        throw new Error('Request body must be an object');
+      }
+      const date = (body as { date?: unknown }).date;
+      if (date !== undefined && typeof date !== 'string') {
+        throw new Error('date must be a string');
+      }
+      requestedDate = date;
+    }
+  } catch {
+    return Response.json(
+      {
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'Invalid request body. Expected JSON: { "date"?: "YYYY-MM-DD" }.',
+        },
+      },
+      { status: 400 },
+    );
+  }
+
+  const targetDate = resolveDailyReportDate(requestedDate);
 
   if (!isValidDailyReportDate(targetDate)) {
     return Response.json(
