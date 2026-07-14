@@ -4,9 +4,11 @@ import { MockProvider } from '../ai/mock';
 import { listRecentDailyReportContents } from '../db/articles';
 import type { AiProvider } from '../ai/provider';
 import type { NewsCandidate } from './newsCollector';
+import { checkDailyReport } from '../publish/checklist';
 
 const imageExtractorMocks = vi.hoisted(() => ({
   extractFromUrl: vi.fn(),
+  validateSourceImage: vi.fn(),
 }));
 
 // Mock articles DB（跨期去重查询）
@@ -28,6 +30,8 @@ vi.mock('./imageExtractor', () => {
   return {
     ImageExtractor: class {
       extractFromUrl = imageExtractorMocks.extractFromUrl;
+      extractValidatedFromUrl = imageExtractorMocks.extractFromUrl;
+      validateSourceImage = imageExtractorMocks.validateSourceImage;
     },
   };
 });
@@ -53,9 +57,14 @@ vi.mock('./deepResearch', () => {
         }
 
         // 模拟 DeepResearchAgent 的过滤逻辑：保留有效新闻
-        return candidates.filter((item) =>
-          item.title.length >= 10 && item.url.startsWith('http')
-        );
+        return candidates
+          .filter((item) => item.title.length >= 10 && item.url.startsWith('http'))
+          .map((item) => ({
+            ...item,
+            originalContent: `这是已抓取并验证的原文证据：${item.summary}`,
+            confidence: 0.9,
+            reasoning: '测试中的可信来源',
+          }));
       });
     },
   };
@@ -72,6 +81,8 @@ describe('DailyReportAgent', () => {
     mockCollector = (agent as unknown as { collector: { collect: ReturnType<typeof vi.fn> } }).collector;
     imageExtractorMocks.extractFromUrl.mockReset();
     imageExtractorMocks.extractFromUrl.mockResolvedValue(null);
+    imageExtractorMocks.validateSourceImage.mockReset();
+    imageExtractorMocks.validateSourceImage.mockResolvedValue(null);
     vi.mocked(listRecentDailyReportContents).mockResolvedValue([]);
   });
 
@@ -110,8 +121,9 @@ describe('DailyReportAgent', () => {
     // 验证标题格式正确
     expect(result.title).toBe('AI 快讯｜2026.06.19');
 
-    // 验证内容被生成（AI Provider 的 generateText 被调用）
-    expect(result.content).toContain('AI 快讯日报');
+    // 即使模型漏掉结构，最终保存前也会机械补齐
+    expect(result.content).toContain('### OpenAI 发布新模型');
+    expect(checkDailyReport(result.content).passed).toBe(true);
 
     // 验证元数据
     expect(result.metadata.sourceDate).toBe('2026-06-19');
@@ -148,16 +160,16 @@ describe('DailyReportAgent', () => {
     expect(result.content).toBeTruthy();
     expect(result.metadata.sourceDate).toBe('2026-06-19');
     expect(result.metadata.newsCount).toBe(2);
+    expect(checkDailyReport(result.content).passed).toBe(true);
   });
 
-  it('无新闻时返回空内容', async () => {
+  it('无新闻时不创建必然不合规的空草稿', async () => {
     // Mock NewsCollector 返回空
     mockCollector.collect.mockResolvedValue([]);
 
-    const result = await agent.generate('2026-06-19');
-
-    expect(result.content).toContain('今日暂无重要资讯');
-    expect(result.metadata.newsCount).toBe(0);
+    await expect(agent.generate('2026-06-19')).rejects.toThrow(
+      '未采集到可用资讯，未创建空日报草稿',
+    );
   });
 
   it('过滤低质量新闻', async () => {
@@ -190,6 +202,21 @@ describe('DailyReportAgent', () => {
     expect(result.metadata.sources).toEqual(['Valid Source']);
   });
 
+  it('深度验证后没有可用资讯时不创建草稿', async () => {
+    mockCollector.collect.mockResolvedValue([
+      {
+        title: '短',
+        url: 'invalid-url',
+        source: '无效来源',
+        summary: '无效摘要',
+      },
+    ]);
+
+    await expect(agent.generate('2026-06-19')).rejects.toThrow(
+      '没有通过深度验证的资讯，未创建空日报草稿',
+    );
+  });
+
   it('验证 AI Provider 接口调用正确', async () => {
     // 使用 spy 验证 generateText 被调用且参数正确
     const spyGenerateText = vi.spyOn(mockProvider, 'generateText');
@@ -217,7 +244,12 @@ describe('DailyReportAgent', () => {
 
     expect(contentGenerationCall).toBeDefined();
     expect(contentGenerationCall![0]).toHaveProperty('maxTokens');
-    expect(contentGenerationCall![0].maxTokens).toBe(4000);
+    expect(contentGenerationCall![0].maxTokens).toBe(6000);
+    expect(contentGenerationCall![0].prompt).toContain('原文证据 [E1]');
+    expect(contentGenerationCall![0].prompt).toContain('这是已抓取并验证的原文证据');
+    expect(contentGenerationCall![0].prompt).toContain('事实闭集');
+    expect(contentGenerationCall![0].prompt).not.toContain('**网友说**');
+    expect(contentGenerationCall![0].prompt).not.toContain('必须含一个具体判断或数据锚点');
 
     spyGenerateText.mockRestore();
   });
@@ -268,9 +300,26 @@ describe('DailyReportAgent', () => {
   });
 
   it('提取到配图时注入生成 prompt', async () => {
+    const generated = [
+      '# AI 快讯｜2026.06.27',
+      ':::intro\n导读\n:::',
+      '## 🔥 今日热点',
+      '### 全新的新闻标题足够长',
+      '正文。',
+      '🔗 [来源](https://example.com/with-image)',
+      '## 📊 行业风向',
+      '## 🛠 工具速递',
+      '## 📄 值得一读',
+      ':::end[关注]',
+    ].join('\n\n');
+    mockProvider = new MockProvider(generated);
+    agent = new DailyReportAgent(mockProvider);
+    mockCollector = (agent as unknown as {
+      collector: { collect: ReturnType<typeof vi.fn> };
+    }).collector;
     const spy = vi.spyOn(mockProvider, 'generateText');
     imageExtractorMocks.extractFromUrl.mockResolvedValue({
-      url: 'https://cdn.example.com/news-cover.jpg',
+      url: 'https://cdn.example.com/news-cover(large).jpg',
       description: '发布会现场',
     });
     mockCollector.collect.mockResolvedValue([
@@ -283,14 +332,110 @@ describe('DailyReportAgent', () => {
       },
     ]);
 
-    await agent.generate('2026-06-27');
+    const result = await agent.generate('2026-06-27');
 
     const contentCall = spy.mock.calls.find(
       (c) => typeof c[0]?.prompt === 'string' && c[0].prompt.includes('专业的 AI 资讯编辑'),
     );
     expect(contentCall).toBeDefined();
-    expect(contentCall![0].prompt).toContain('配图：![发布会现场](https://cdn.example.com/news-cover.jpg)');
+    expect(contentCall![0].prompt).toContain(
+      '配图：![发布会现场](https://cdn.example.com/news-cover(large).jpg)',
+    );
+    expect(result.content).toContain(
+      '![发布会现场](<https://cdn.example.com/news-cover(large).jpg>)',
+    );
+    expect(result.metadata.imageStats).toEqual({
+      sourceAttempted: 1,
+      sourceCollected: 1,
+      sourceInserted: 1,
+    });
     spy.mockRestore();
+  });
+
+  it('日报优先使用已验证的 RSS 图片 hint，不重复回源提图', async () => {
+    const generated = [
+      '# AI 快讯｜2026.06.27',
+      ':::intro\n导读\n:::',
+      '## 🔥 今日热点',
+      '### 一条足够长的 RSS 新闻标题',
+      '正文。',
+      '🔗 [来源](https://example.com/rss-news)',
+      '## 📊 行业风向',
+      '## 🛠 工具速递',
+      '## 📄 值得一读',
+      ':::end[关注]',
+    ].join('\n\n');
+    const provider = new MockProvider(generated);
+    const hintAgent = new DailyReportAgent(provider);
+    const collector = (hintAgent as unknown as {
+      collector: { collect: ReturnType<typeof vi.fn> };
+    }).collector;
+    imageExtractorMocks.validateSourceImage.mockResolvedValue({
+      url: 'https://cdn.example.com/rss-news.jpg',
+      description: 'RSS 主图',
+    });
+    collector.collect.mockResolvedValue([
+      {
+        title: '一条足够长的 RSS 新闻标题',
+        url: 'https://example.com/rss-news',
+        source: 'RSS',
+        summary: '测试摘要',
+        publishTime: '',
+        imageUrl: 'https://origin.example.com/rss-news.jpg',
+        imageDescription: 'RSS 主图',
+      },
+    ]);
+
+    const result = await hintAgent.generate('2026-06-27');
+
+    expect(imageExtractorMocks.validateSourceImage).toHaveBeenCalledWith(
+      'https://origin.example.com/rss-news.jpg',
+      'RSS 主图',
+      'https://example.com/rss-news',
+    );
+    expect(imageExtractorMocks.extractFromUrl).not.toHaveBeenCalled();
+    expect(result.content).toContain('![RSS 主图](https://cdn.example.com/rss-news.jpg)');
+    expect(result.metadata.imageStats).toMatchObject({
+      sourceCollected: 1,
+      sourceInserted: 1,
+    });
+  });
+
+  it('Humanizer 删除来源链接时回退到安全版本', async () => {
+    const generated = [
+      '# AI 快讯｜2026.06.27',
+      ':::intro\n导读\n:::',
+      '## 🔥 今日热点',
+      '### 新闻标题',
+      '正文。',
+      '🔗 [来源](https://example.com/source)',
+      '## 📊 行业风向',
+      '## 🛠 工具速递',
+      '## 📄 值得一读',
+      ':::end[关注]',
+    ].join('\n\n');
+    const provider = new MockProvider((prompt) =>
+      prompt.includes('做一次"去 AI 味"润色')
+        ? generated.replace('🔗 [来源](https://example.com/source)', '')
+        : generated,
+    );
+    const safeAgent = new DailyReportAgent(provider);
+    const collector = (safeAgent as unknown as {
+      collector: { collect: ReturnType<typeof vi.fn> };
+    }).collector;
+    collector.collect.mockResolvedValue([
+      {
+        title: '一条足够长的测试新闻标题',
+        url: 'https://example.com/source',
+        source: '测试来源',
+        summary: '测试摘要',
+      },
+    ]);
+
+    const result = await safeAgent.generate('2026-06-27');
+
+    expect(result.content).toContain('🔗 [来源](https://example.com/source)');
+    expect(checkDailyReport(result.content).passed).toBe(true);
   });
 
   it('生成过程中发出阶段进度', async () => {

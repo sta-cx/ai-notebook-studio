@@ -2,13 +2,14 @@ import { DailyReportAgent } from '@/lib/agents/dailyReport';
 import { isValidDailyReportDate, resolveDailyReportDate } from '@/lib/agents/dailyReportDate';
 import { runDailyReportJob, type DailyReportJobEvent } from '@/lib/agents/dailyReportJob';
 import { getProvider } from '@/lib/ai';
-import { createDailyReport } from '@/lib/db/articles';
+import { saveDailyReportWithImages } from '@/lib/articles/generatedImages';
 import {
   completeDailyReportRun,
   createDailyReportRun,
   failDailyReportRun,
   updateDailyReportRunProgress,
 } from '@/lib/db/dailyReportRuns';
+import { runArticleQualityReview } from '@/lib/quality/reviewService';
 
 const encoder = new TextEncoder();
 
@@ -91,12 +92,10 @@ export async function POST(req: Request): Promise<Response> {
               agent.generate(sourceDate, {
                 onProgress,
               }),
-            saveDailyReport: (result) =>
-              createDailyReport({
-                title: result.title,
-                content: result.content,
-                metadata: result.metadata,
-              }),
+            saveDailyReport: saveDailyReportWithImages,
+            reviewArticle: async (articleId, result) => {
+              await runArticleQualityReview(articleId, aiProvider, { evidence: result.evidence });
+            },
             onEvent: send,
           });
         } catch (error) {

@@ -18,10 +18,15 @@ export async function humanizeChineseMarkdown(
   try {
     const rewritten = await provider.generateText({
       prompt: buildHumanizerPrompt(cleaned),
-      maxTokens: 4000,
+      maxTokens: 6000,
     });
     const normalized = stripCodeFence(rewritten).trim();
-    return normalized || cleaned;
+    if (!normalized) return cleaned;
+    if (!preservesFactAnchors(cleaned, normalized)) {
+      console.warn('Humanizer 改动了事实锚点，使用规则清理结果');
+      return cleaned;
+    }
+    return normalized;
   } catch (error) {
     console.warn('Humanizer 失败，使用规则清理结果:', error);
     return cleaned;
@@ -45,6 +50,8 @@ function buildHumanizerPrompt(content: string): string {
 
 要求：
 - 保留所有事实、数字、来源链接、Markdown 图片、标题层级和 :::intro / :::end 块
+- 这是语言润色，不是重新写作：不得新增、删除或改写任何事实性主张，不得改变数字、日期、专有型号、证据编号或不确定性表述
+- 不得把“可能”“尚未披露”“据来源称”等有限结论改成确定事实，也不得补充原文中没有的解释、因果或背景
 - 不新增新闻，不删除新闻，不改变立场
 - 缩短套话，减少空泛判断；把"我的看法"改得更像真实作者的具体判断
 - 句子长短有变化，中文自然，不堆形容词，不使用营销腔
@@ -56,4 +63,23 @@ ${content}`;
 
 function stripCodeFence(text: string): string {
   return text.replace(/^```(?:markdown|md)?\s*/i, '').replace(/\s*```$/i, '');
+}
+
+function preservesFactAnchors(before: string, after: string): boolean {
+  const original = collectFactAnchors(before);
+  const rewritten = collectFactAnchors(after);
+  return (
+    original.length === rewritten.length &&
+    original.every((anchor, index) => anchor === rewritten[index])
+  );
+}
+
+function collectFactAnchors(content: string): string[] {
+  const anchors = [
+    ...(content.match(/https?:\/\/[^\s<>\])]+/g) ?? []).map((value) => `url:${value}`),
+    ...(content.match(/\[E\d+]/gi) ?? []).map((value) => `evidence:${value.toUpperCase()}`),
+    ...(content.match(/[\p{L}]+(?:[-_.]?\d[\p{L}\d%％./:+-]*)+|\d[\p{L}\d%％.,:/+-]*/gu) ?? [])
+      .map((value) => `number:${value}`),
+  ];
+  return anchors.sort();
 }

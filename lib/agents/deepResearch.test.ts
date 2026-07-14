@@ -1,4 +1,4 @@
-import { describe, test, expect, vi } from 'vitest';
+import { beforeEach, describe, test, expect, vi } from 'vitest';
 import { DeepResearchAgent } from './deepResearch';
 import { MockProvider } from '../ai/mock';
 import type { NewsCandidate } from './newsCollector';
@@ -17,6 +17,10 @@ describe('DeepResearchAgent', () => {
     publishTime: '2026-06-20',
   };
 
+  beforeEach(() => {
+    vi.mocked(fetchArticleContent).mockReset();
+  });
+
   test('verify 返回高质量新闻', async () => {
     vi.mocked(fetchArticleContent).mockResolvedValue('OpenAI 官方博客，详细介绍 GPT-5.2。');
     const mockProvider = new MockProvider();
@@ -28,7 +32,12 @@ describe('DeepResearchAgent', () => {
     const result = await agent.verify([mockNews]);
 
     expect(result.length).toBeGreaterThan(0);
-    expect(result[0].title).toBe(mockNews.title);
+    expect(result[0]).toMatchObject({
+      title: mockNews.title,
+      originalContent: 'OpenAI 官方博客，详细介绍 GPT-5.2。',
+      confidence: 0.9,
+      reasoning: 'OpenAI 官方博客，权威可信',
+    });
   });
 
   test('低质量新闻被过滤', async () => {
@@ -58,5 +67,24 @@ describe('DeepResearchAgent', () => {
     const result = await agent.verify([badNews]);
 
     expect(result).toBeDefined();
+    expect(result).toEqual([]);
+  });
+
+  test('第 21 条以后不再仅按标题和 URL 放行', async () => {
+    vi.mocked(fetchArticleContent).mockResolvedValue('可信原文内容');
+    const mockProvider = new MockProvider(
+      '{"score": 0.9, "reasoning": "可信来源"}',
+    );
+    const candidates = Array.from({ length: 21 }, (_, index) => ({
+      ...mockNews,
+      title: `第 ${index + 1} 条足够长的新闻标题`,
+      url: `https://example.com/news-${index + 1}`,
+    }));
+
+    const result = await new DeepResearchAgent(mockProvider).verify(candidates);
+
+    expect(fetchArticleContent).toHaveBeenCalledTimes(20);
+    expect(result).toHaveLength(20);
+    expect(result.some((item) => item.url.endsWith('/news-21'))).toBe(false);
   });
 });

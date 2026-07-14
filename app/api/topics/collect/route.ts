@@ -9,7 +9,8 @@ export function POST(req: Request) {
     const body = await req.json().catch(() => ({}));
     const parsed = Body.safeParse(body);
     if (!parsed.success) throw new ApiError('VALIDATION_ERROR', '参数无效');
-    const result = await runCollect(parsed.data.sources);
+    // 同步接口保留给 cron / 兼容调用；前端进度流走 /stream
+    const result = await runCollect({ sourceNames: parsed.data.sources });
     return ok(result);
   });
 }

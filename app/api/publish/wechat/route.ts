@@ -19,6 +19,7 @@ import {
   runWechatPublishPreflight,
   type PublishPreflightResult,
 } from '@/lib/publish/preflight';
+import { getArticleQualitySnapshot } from '@/lib/quality/reviewService';
 
 const PublishWechatRequest = z.object({
   articleId: z.number().int().positive(),
@@ -141,10 +142,14 @@ export async function POST(req: Request) {
       return fail('NOT_FOUND', '文章不存在', 404);
     }
 
-    const config = await loadWechatPublishPreflightConfig();
+    const [config, quality] = await Promise.all([
+      loadWechatPublishPreflightConfig(),
+      getArticleQualitySnapshot(article),
+    ]);
     preflight = await runWechatPublishPreflight({
       article,
       config,
+      quality,
       coverImageUrl: body.coverImageUrl,
     });
 

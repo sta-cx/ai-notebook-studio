@@ -1,8 +1,14 @@
-import { describe, it, expect } from 'vitest';
+import { beforeEach, describe, it, expect, vi } from 'vitest';
 import { parseArticle, generateArticle } from './writer';
 import { MockProvider } from '@/lib/ai/mock';
 import type { AiProvider } from '@/lib/ai';
 import type { TopicRow, ColumnRow } from '@/lib/db/types';
+import { checkDailyReport } from '@/lib/publish/checklist';
+import { fetchArticleContent } from '@/lib/utils/web-scraper';
+
+vi.mock('@/lib/utils/web-scraper', () => ({
+  fetchArticleContent: vi.fn(),
+}));
 
 const topic: TopicRow = {
   id: 1,
@@ -61,6 +67,13 @@ describe('parseArticle', () => {
 });
 
 describe('generateArticle', () => {
+  beforeEach(() => {
+    vi.mocked(fetchArticleContent).mockReset();
+    vi.mocked(fetchArticleContent).mockResolvedValue(
+      '这是从热点 URL 抓取到的原文证据。'.repeat(20),
+    );
+  });
+
   it('returns parsed article from provider JSON (非日报 → column-writer)', async () => {
     const mock = new MockProvider(
       '{"title":"深度标题","summary":"摘要","content":"正文","keywords":"k","cover_suggestion":"封面建议"}',
@@ -83,9 +96,47 @@ describe('generateArticle', () => {
     expect(seen).toContain('AI从业者'); // audience
     expect(seen).toContain('800'); // article_length
     expect(seen).toContain('某热点标题'); // topic.title
+    expect(seen).toContain('[证据 E1]');
+    expect(seen).toContain('http://x/1');
+    expect(seen).toContain('这是从热点 URL 抓取到的原文证据');
+    expect(seen).toContain('事实闭集');
   });
 
-  it('日报 type uses daily-report template; markdown output → fallback title', async () => {
+  it('接受复用的 evidence，资料不足时仍生成并注入禁止补写约束', async () => {
+    let seen = '';
+    const spy: AiProvider = {
+      async generateText({ prompt }) {
+        seen = prompt;
+        return '{"title":"t","content":"仅陈述已知事实"}';
+      },
+    };
+
+    const result = await generateArticle({
+      topic,
+      column,
+      type: '深度',
+      evidence: {
+        status: 'insufficient',
+        warnings: ['只有标题资料'],
+        sources: [{
+          id: 'E9',
+          title: topic.title,
+          publisher: '测试来源',
+          url: 'https://example.com/e9',
+          content: '仅有一句资料',
+          fetchStatus: 'fallback',
+        }],
+      },
+    }, spy);
+
+    expect(result.content).toBe('仅陈述已知事实');
+    expect(seen).toContain('证据状态：insufficient');
+    expect(seen).toContain('[证据 E9]');
+    expect(seen).toContain('不得为了达到目标字数补写未知事实');
+    expect(fetchArticleContent).not.toHaveBeenCalled();
+  });
+
+  it('日报生成后自动补齐统一结构', async () => {
     let seen = '';
     const spy: AiProvider = {
       async generateText({ prompt }) {
@@ -96,7 +147,8 @@ describe('generateArticle', () => {
     const r = await generateArticle({ topic, column, type: '日报' }, spy);
     expect(seen).toContain('今日热点'); // daily-report 模板特征
     expect(seen).toContain('某热点标题'); // topics 数组含该标题
-    expect(r.title).toBe('某热点标题'); // 非 JSON → fallback 用 topic.title
+    expect(r.title).toBe('AI 快讯｜2026.06.19');
     expect(r.content).toContain('正文 markdown');
+    expect(checkDailyReport(r.content).passed).toBe(true);
   });
 });

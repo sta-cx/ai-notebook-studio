@@ -4,6 +4,7 @@ import {
   loadWechatPublishPreflightConfig,
   runWechatPublishPreflight,
 } from '@/lib/publish/preflight';
+import { getArticleQualitySnapshot } from '@/lib/quality/reviewService';
 
 function parseArticleId(value: string): number {
   const id = Number(value);
@@ -25,10 +26,14 @@ export function GET(req: Request, { params }: { params: Promise<{ id: string }> 
     const article = await getArticle(articleId);
     if (!article) throw new ApiError('NOT_FOUND', '文章不存在');
 
-    const config = await loadWechatPublishPreflightConfig();
+    const [config, quality] = await Promise.all([
+      loadWechatPublishPreflightConfig(),
+      getArticleQualitySnapshot(article),
+    ]);
     const result = await runWechatPublishPreflight({
       article,
       config,
+      quality,
       coverImageUrl: readCoverImageUrl(req),
     });
 

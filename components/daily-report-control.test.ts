@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { extractSseEvents } from './daily-report-control';
+import { extractSseEvents } from '@/lib/client/sse';
 
 describe('extractSseEvents', () => {
   it('keeps an incomplete frame for the next network chunk', () => {

@@ -20,6 +20,13 @@ describe('safeFetch helpers', () => {
     expect(isPrivateAddress('2606:4700:4700::1111')).toBe(false);
   });
 
+  it('limits special-use 192 ranges to their actual /24 prefixes', () => {
+    expect(isPrivateAddress('192.0.0.1')).toBe(true);
+    expect(isPrivateAddress('192.0.2.1')).toBe(true);
+    expect(isPrivateAddress('192.0.78.12')).toBe(false);
+    expect(isPrivateAddress('192.2.0.1')).toBe(false);
+  });
+
   it('revalidates redirect targets and blocks redirects to private hosts', async () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
       new Response(null, { status: 302, headers: { location: 'http://127.0.0.1/secret' } }),

@@ -1,4 +1,6 @@
-import type { ReactNode } from 'react';
+'use client';
+
+import { useState, type ReactNode } from 'react';
 import { parseMarkdownPreview, type InlineNode, type MarkdownBlock } from '@/lib/markdown/preview';
 import { cn } from '@/lib/utils';
 
@@ -199,16 +201,29 @@ function renderInline(nodes: InlineNode[]): ReactNode {
             </span>
           );
         }
-        return (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            key={index}
-            src={node.url}
-            alt={node.alt}
-            className="my-3 max-h-[520px] max-w-full rounded-md border object-contain"
-            loading="lazy"
-          />
-        );
+        return <PreviewImage key={index} url={node.url} alt={node.alt} />;
     }
   });
+}
+
+function PreviewImage({ url, alt }: { url: string; alt: string }) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  if (failedUrl === url) {
+    return (
+      <span className="my-3 inline-flex min-h-20 w-full items-center justify-center rounded-md border border-dashed px-3 text-sm text-muted-foreground">
+        图片暂时无法加载{alt ? `：${alt}` : ''}
+      </span>
+    );
+  }
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={url}
+      alt={alt}
+      className="my-3 max-h-[520px] max-w-full rounded-md border object-contain"
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      onError={() => setFailedUrl(url)}
+    />
+  );
 }

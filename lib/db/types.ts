@@ -11,6 +11,7 @@ export interface TopicRow {
   recommended_columns: { columnId: number; score: number }[] | null;
   status: 'new' | 'used' | 'ignored';
   publish_time: string | null; // ISO
+  image_url?: string | null;
   created_at: string;
 }
 
@@ -46,6 +47,8 @@ export interface ArticleRow {
   published_at?: string | null;
   created_at: string;
   updated_at: string;
+  /** PostgreSQL 行版本令牌，用于耗时操作完成后的并发安全写回。 */
+  version?: string;
 }
 
 export interface RssSourceRow {
@@ -115,5 +118,45 @@ export interface PublishHistoryRow {
   error_message: string | null;
   duration_ms: number | null;
   metadata: Record<string, unknown>;
+  created_at: string;
+}
+
+export type ArticleQualityReviewStatus = 'running' | 'completed' | 'failed';
+export type ArticleQualityReviewVerdict = 'pass' | 'warning' | 'block';
+
+export interface ArticleQualityFinding {
+  id: string;
+  [key: string]: unknown;
+}
+
+export interface ArticleQualitySource {
+  [key: string]: unknown;
+}
+
+export interface ArticleQualityReviewRow {
+  id: number;
+  article_id: number;
+  content_hash: string;
+  prompt_version: string;
+  status: ArticleQualityReviewStatus;
+  verdict: ArticleQualityReviewVerdict | null;
+  summary: string | null;
+  findings: ArticleQualityFinding[];
+  sources: ArticleQualitySource[];
+  model: string | null;
+  error: string | null;
+  created_at: string;
+  finished_at: string | null;
+  updated_at: string;
+}
+
+export type ArticleQualityResolutionDecision = 'accepted' | 'reopened';
+
+export interface ArticleQualityResolutionRow {
+  id: number;
+  review_id: number;
+  finding_id: string;
+  decision: ArticleQualityResolutionDecision;
+  note: string;
   created_at: string;
 }

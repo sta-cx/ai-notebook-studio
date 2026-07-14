@@ -23,4 +23,35 @@ describe('GET /api/topics', () => {
     expect(response.status).toBe(200);
     expect(mocks.listTopics).toHaveBeenCalledWith(expect.objectContaining({ pageSize: 100 }));
   });
+
+  it('forwards page and filters to the database query', async () => {
+    const response = await GET(
+      new NextRequest(
+        'http://localhost/api/topics?page=3&pageSize=24&status=new&source=RSS&minScore=70',
+      ),
+    );
+
+    expect(response.status).toBe(200);
+    expect(mocks.listTopics).toHaveBeenCalledWith({
+      page: 3,
+      pageSize: 24,
+      status: 'new',
+      source: 'RSS',
+      minScore: 70,
+    });
+    await expect(response.json()).resolves.toMatchObject({
+      data: { page: 3, pageSize: 24 },
+    });
+  });
+
+  it('rejects a page whose offset is not a safe integer', async () => {
+    const response = await GET(
+      new NextRequest(
+        `http://localhost/api/topics?page=${Number.MAX_SAFE_INTEGER}&pageSize=100`,
+      ),
+    );
+
+    expect(response.status).toBe(400);
+    expect(mocks.listTopics).not.toHaveBeenCalled();
+  });
 });

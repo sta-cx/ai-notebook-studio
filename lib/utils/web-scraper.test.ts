@@ -42,6 +42,22 @@ describe('fetchArticleContent', () => {
     expect(content!.length).toBeLessThanOrEqual(5000);
   });
 
+  test('支持参数化正文上限', async () => {
+    fetchMock.mockResolvedValue(new Response('abcdef'.repeat(100), { status: 200 }));
+
+    const content = await fetchArticleContent('https://example.com/long', { maxChars: 123 });
+
+    expect(content).toHaveLength(123);
+  });
+
+  test('兼容数字形式的正文上限', async () => {
+    fetchMock.mockResolvedValue(new Response('abcdef'.repeat(100), { status: 200 }));
+
+    const content = await fetchArticleContent('https://example.com/long', 77);
+
+    expect(content).toHaveLength(77);
+  });
+
   test('无效 URL 返回 null', async () => {
     fetchMock.mockRejectedValue(new Error('network failed'));
 

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 
 export type ErrorCode =
   | 'NOT_FOUND'
+  | 'CONFLICT'
   | 'VALIDATION_ERROR'
   | 'AI_PROVIDER_ERROR'
   | 'SOURCE_FETCH_ERROR'
@@ -9,6 +10,7 @@ export type ErrorCode =
 
 export const ERROR_STATUS: Record<ErrorCode, number> = {
   NOT_FOUND: 404,
+  CONFLICT: 409,
   VALIDATION_ERROR: 400,
   AI_PROVIDER_ERROR: 502,
   SOURCE_FETCH_ERROR: 502,

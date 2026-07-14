@@ -9,6 +9,8 @@ export interface NewsCandidate {
   source: string;
   publishTime: string;
   category?: string;
+  imageUrl?: string;
+  imageDescription?: string;
 }
 
 export class NewsCollector {
@@ -34,6 +36,8 @@ export class NewsCollector {
       url: item.url,
       source: 'aihot-picked',
       publishTime: item.publishTime || date,
+      imageUrl: item.imageUrl,
+      imageDescription: item.imageDescription,
     })));
 
     // AIhot 全量补充
@@ -43,6 +47,8 @@ export class NewsCollector {
       url: item.url,
       source: 'aihot-all',
       publishTime: item.publishTime || date,
+      imageUrl: item.imageUrl,
+      imageDescription: item.imageDescription,
     })));
 
     // RSS 补充
@@ -52,6 +58,8 @@ export class NewsCollector {
       url: item.url,
       source: item.source,
       publishTime: item.publishTime || date,
+      imageUrl: item.imageUrl,
+      imageDescription: item.imageDescription,
     })));
 
     // 3. 去重

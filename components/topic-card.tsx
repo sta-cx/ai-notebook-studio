@@ -23,6 +23,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
 
 export const ARTICLE_TYPES = ['日报', '深度', '教程', '观点', '测评', '周报'] as const;
 export type ArticleType = (typeof ARTICLE_TYPES)[number];
@@ -31,7 +32,12 @@ export interface TopicCardProps {
   topic: TopicRow;
   columns: ColumnRow[];
   /** 生成文章回调（异步）。reject 时对话框保持打开，由上层展示错误。未提供则按钮禁用。 */
-  onGenerate?: (topicId: number, columnId: number, type: ArticleType) => Promise<void>;
+  onGenerate?: (
+    topicId: number,
+    columnId: number,
+    type: ArticleType,
+    generateImage: boolean,
+  ) => Promise<void>;
 }
 
 function scoreVariant(score: number): 'default' | 'secondary' | 'outline' {
@@ -45,6 +51,8 @@ export function TopicCard({ topic, columns, onGenerate }: TopicCardProps) {
   const [columnId, setColumnId] = useState<string | null>(null);
   const [type, setType] = useState<ArticleType>('日报');
   const [generating, setGenerating] = useState(false);
+  const [generateImage, setGenerateImage] = useState(true);
+  const [failedImageUrl, setFailedImageUrl] = useState<string | null>(null);
 
   const colName = (id: number) => columns.find((c) => c.id === id)?.name ?? `#${id}`;
   const recommended = topic.recommended_columns ?? [];
@@ -53,7 +61,7 @@ export function TopicCard({ topic, columns, onGenerate }: TopicCardProps) {
     if (!onGenerate || !columnId) return;
     setGenerating(true);
     try {
-      await onGenerate(topic.id, Number(columnId), type);
+      await onGenerate(topic.id, Number(columnId), type, generateImage);
       setOpen(false); // 成功才关闭；失败保持打开，错误由上层展示
     } catch {
       /* 上层已处理错误提示 */
@@ -64,6 +72,17 @@ export function TopicCard({ topic, columns, onGenerate }: TopicCardProps) {
 
   return (
     <Card className="flex flex-col">
+      {topic.image_url && topic.image_url !== failedImageUrl ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={topic.image_url}
+          alt={topic.title}
+          className="aspect-video w-full object-cover"
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => setFailedImageUrl(topic.image_url ?? null)}
+        />
+      ) : null}
       <CardHeader>
         <div className="flex items-start justify-between gap-2">
           <CardTitle className="line-clamp-2">{topic.title}</CardTitle>
@@ -143,6 +162,21 @@ export function TopicCard({ topic, columns, onGenerate }: TopicCardProps) {
                     ))}
                   </SelectContent>
                 </Select>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 rounded-md border px-3 py-2">
+                <div>
+                  <Label htmlFor={`generate-cover-${topic.id}`}>生成 AI 封面</Label>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    未配置生图模型时自动跳过，可在草稿页手动生成。
+                  </p>
+                </div>
+                <Switch
+                  id={`generate-cover-${topic.id}`}
+                  checked={generateImage}
+                  onCheckedChange={setGenerateImage}
+                  disabled={generating}
+                />
               </div>
             </div>
 

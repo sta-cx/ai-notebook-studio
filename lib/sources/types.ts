@@ -7,4 +7,6 @@ export interface NormalizedItem {
   summary?: string; // 源已带摘要则填（aihot 有，RSS 没有）
   score?: number; // 源已带评分则填（aihot 有，RSS 没有）
   publishTime?: string; // ISO
+  imageUrl?: string; // RSS media/enclosure 或源 API 提供的主图
+  imageDescription?: string;
 }

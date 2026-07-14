@@ -4,6 +4,16 @@ import { runDailyReportJob } from './dailyReportJob';
 import type { DailyReportResult, DailyReportProgress } from './dailyReport';
 import type { DailyReportRunRow } from '../db/types';
 
+const VALID_CONTENT = [
+  '# AI 快讯｜2099.01.02',
+  ':::intro\n导读\n:::',
+  '## 🔥 今日热点',
+  '## 📊 行业风向',
+  '## 🛠 工具速递',
+  '## 📄 值得一读',
+  ':::end[关注]',
+].join('\n\n');
+
 function deferred<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
   let reject!: (reason?: unknown) => void;
@@ -54,7 +64,7 @@ describe('runDailyReportJob', () => {
     };
     const result: DailyReportResult = {
       title: 'AI 快讯｜2099.01.02',
-      content: '# AI 快讯｜2099.01.02',
+      content: VALID_CONTENT,
       metadata: {
         sourceDate: '2099-01-02',
         newsCount: 2,
@@ -105,6 +115,37 @@ describe('runDailyReportJob', () => {
     });
     expect(failRun).not.toHaveBeenCalled();
     expect(events).toEqual(['progress', 'progress', 'progress', 'complete']);
+  });
+
+  it('does not save a draft when the final daily-report contract fails', async () => {
+    const createRun = vi.fn().mockResolvedValue(runRow(48));
+    const updateRunProgress = vi.fn().mockResolvedValue(runRow(48));
+    const completeRun = vi.fn();
+    const failRun = vi.fn().mockResolvedValue({ ...runRow(48), status: 'failed' });
+    const saveDailyReport = vi.fn();
+    const generate = vi.fn().mockResolvedValue({
+      title: 'AI 快讯｜2099.01.02',
+      content: '# AI 快讯｜2099.01.02\n\n缺少全部日报结构',
+      metadata: { sourceDate: '2099-01-02', newsCount: 1, sources: ['aihot'] },
+    });
+
+    await expect(
+      runDailyReportJob('2099-01-02', {
+        createRun,
+        updateRunProgress,
+        completeRun,
+        failRun,
+        generate,
+        saveDailyReport,
+      }),
+    ).rejects.toThrow('日报格式校验失败，草稿未保存');
+
+    expect(saveDailyReport).not.toHaveBeenCalled();
+    expect(completeRun).not.toHaveBeenCalled();
+    expect(failRun).toHaveBeenCalledWith(
+      48,
+      expect.objectContaining({ errorMessage: expect.stringContaining('日报格式校验失败') }),
+    );
   });
 
   it('marks the run failed and emits AI_PROVIDER_ERROR when the provider fails', async () => {
@@ -201,7 +242,7 @@ describe('runDailyReportJob', () => {
     const events: Array<{ event: string; message?: string; code?: string }> = [];
     const result: DailyReportResult = {
       title: 'AI 快讯｜2099.01.02',
-      content: '# AI 快讯｜2099.01.02',
+      content: VALID_CONTENT,
       metadata: {
         sourceDate: '2099-01-02',
         newsCount: 2,
@@ -265,7 +306,7 @@ describe('runDailyReportJob', () => {
     };
     const result: DailyReportResult = {
       title: 'AI 快讯｜2099.01.02',
-      content: '# AI 快讯｜2099.01.02',
+      content: VALID_CONTENT,
       metadata: {
         sourceDate: '2099-01-02',
         newsCount: 2,
@@ -322,7 +363,7 @@ describe('runDailyReportJob', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const result: DailyReportResult = {
       title: 'AI 快讯｜2099.01.02',
-      content: '# AI 快讯｜2099.01.02',
+      content: VALID_CONTENT,
       metadata: {
         sourceDate: '2099-01-02',
         newsCount: 2,

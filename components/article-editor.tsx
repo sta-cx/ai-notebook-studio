@@ -27,6 +27,11 @@ export interface ArticlePatchValues {
   is_favorite: boolean;
 }
 
+export interface ArticleEditorFocusRequest {
+  id: number;
+  field: 'title' | 'content';
+}
+
 export interface ArticleEditorProps {
   article: ArticleRow;
   saving?: boolean;
@@ -34,6 +39,7 @@ export interface ArticleEditorProps {
   onExport: () => void;
   onDirtyChange?: (dirty: boolean) => void;
   disabled?: boolean;
+  focusRequest?: ArticleEditorFocusRequest | null;
 }
 
 const STATUS_OPTIONS: { value: ArticleStatus; label: string }[] = [
@@ -55,6 +61,7 @@ export function ArticleEditor({
   onExport,
   onDirtyChange,
   disabled = false,
+  focusRequest,
 }: ArticleEditorProps) {
   const [title, setTitle] = useState(article.title);
   const [content, setContent] = useState(article.content ?? '');
@@ -64,6 +71,12 @@ export function ArticleEditor({
   const [contentMode, setContentMode] = useState<ContentMode>(() =>
     article.content?.trim() ? 'preview' : 'edit',
   );
+  const [handledFocusRequestId, setHandledFocusRequestId] = useState<number | null>(null);
+
+  if (focusRequest && focusRequest.id !== handledFocusRequestId) {
+    setHandledFocusRequestId(focusRequest.id);
+    if (focusRequest.field === 'content') setContentMode('edit');
+  }
 
   const dirty =
     title !== article.title ||
@@ -75,6 +88,18 @@ export function ArticleEditor({
   useEffect(() => {
     onDirtyChange?.(dirty);
   }, [dirty, onDirtyChange]);
+
+  useEffect(() => {
+    if (!focusRequest) return;
+    const frame = requestAnimationFrame(() => {
+      const target = document.getElementById(
+        focusRequest.field === 'title' ? 'e-title' : 'e-content',
+      );
+      target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      target?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [contentMode, focusRequest]);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();

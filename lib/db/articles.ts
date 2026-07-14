@@ -38,6 +38,7 @@ export interface ArticlePatch {
   wechat_media_id?: string | null;
   wechat_draft_url?: string | null;
   published_at?: string | null;
+  metadata?: Record<string, unknown> | null;
 }
 
 /** 插入一篇文章，返回完整行。 */
@@ -46,7 +47,7 @@ export async function insertArticle(a: NewArticle): Promise<ArticleRow> {
     `INSERT INTO article
        (topic_id, column_id, title, summary, content, keywords, cover_suggestion, tags, type, status)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-     RETURNING *`,
+     RETURNING *, xmin::text AS version`,
     [
       a.topic_id ?? null,
       a.column_id ?? null,
@@ -94,7 +95,13 @@ export async function listArticles(
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
 
   const items = await query<ArticleRow>(
-    `SELECT * FROM article ${whereSql}
+    `SELECT
+       id, topic_id, column_id, title, summary,
+       LEFT(content, 500) AS content,
+       keywords, NULL::text AS cover_suggestion, tags, type, status, is_favorite,
+       article_type, metadata, publish_status, wechat_media_id, wechat_draft_url,
+       published_at, created_at, updated_at, xmin::text AS version
+     FROM article ${whereSql}
      ORDER BY updated_at DESC, id DESC
      LIMIT $${p.length + 1} OFFSET $${p.length + 2}`,
     [...p, pageSize, (page - 1) * pageSize],
@@ -107,7 +114,10 @@ export async function listArticles(
 }
 
 export async function getArticle(id: number): Promise<ArticleRow | null> {
-  const rows = await query<ArticleRow>(`SELECT * FROM article WHERE id = $1`, [id]);
+  const rows = await query<ArticleRow>(
+    `SELECT *, xmin::text AS version FROM article WHERE id = $1`,
+    [id],
+  );
   return rows[0] ?? null;
 }
 
@@ -131,13 +141,49 @@ export async function updateArticle(id: number, patch: ArticlePatch): Promise<Ar
   if (patch.wechat_media_id !== undefined) add('wechat_media_id', patch.wechat_media_id);
   if (patch.wechat_draft_url !== undefined) add('wechat_draft_url', patch.wechat_draft_url);
   if (patch.published_at !== undefined) add('published_at', patch.published_at);
+  if (patch.metadata !== undefined) add('metadata', patch.metadata ? JSON.stringify(patch.metadata) : null);
   if (!set.length) return getArticle(id);
 
   set.push('updated_at = CURRENT_TIMESTAMP');
   p.push(id);
   const rows = await query<ArticleRow>(
-    `UPDATE article SET ${set.join(', ')} WHERE id = $${p.length} RETURNING *`,
+    `UPDATE article
+     SET ${set.join(', ')}
+     WHERE id = $${p.length}
+     RETURNING *, xmin::text AS version`,
     p,
+  );
+  return rows[0] ?? null;
+}
+
+/** 仅在文章未被其他页面更新时保存自动修复结果，避免静默覆盖并发编辑。 */
+export async function updateArticleContentIfUnchanged(
+  id: number,
+  expectedVersion: string,
+  patch: { title: string; content: string },
+): Promise<ArticleRow | null> {
+  const rows = await query<ArticleRow>(
+    `UPDATE article
+     SET title = $1, content = $2, updated_at = CURRENT_TIMESTAMP
+     WHERE id = $3 AND xmin = $4::xid
+     RETURNING *, xmin::text AS version`,
+    [patch.title, patch.content, id, expectedVersion],
+  );
+  return rows[0] ?? null;
+}
+
+/** 生图耗时较长，写回前检查文章版本，避免覆盖期间发生的编辑。 */
+export async function updateArticleCoverIfUnchanged(
+  id: number,
+  expectedVersion: string,
+  coverSuggestion: string,
+): Promise<ArticleRow | null> {
+  const rows = await query<ArticleRow>(
+    `UPDATE article
+     SET cover_suggestion = $1, updated_at = CURRENT_TIMESTAMP
+     WHERE id = $2 AND xmin = $3::xid
+     RETURNING *, xmin::text AS version`,
+    [coverSuggestion, id, expectedVersion],
   );
   return rows[0] ?? null;
 }
@@ -156,14 +202,15 @@ export async function createDailyReport(params: {
   content: string;
   metadata: Record<string, unknown>;
   columnId?: number | null;
+  coverSuggestion?: string | null;
 }): Promise<number> {
-  const { title, content, metadata, columnId = null } = params;
+  const { title, content, metadata, columnId = null, coverSuggestion = null } = params;
 
   const result = await query<{ id: number }>(
-    `INSERT INTO article (title, content, article_type, metadata, column_id, status, created_at, updated_at)
-     VALUES ($1, $2, 'daily-report', $3, $4, 'draft', NOW(), NOW())
+    `INSERT INTO article (title, content, article_type, metadata, column_id, cover_suggestion, status, created_at, updated_at)
+     VALUES ($1, $2, 'daily-report', $3, $4, $5, 'draft', NOW(), NOW())
      RETURNING id`,
-    [title, content, JSON.stringify(metadata), columnId]
+    [title, content, JSON.stringify(metadata), columnId, coverSuggestion]
   );
 
   return result[0].id;

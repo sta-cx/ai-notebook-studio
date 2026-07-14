@@ -3,13 +3,14 @@ import { DailyReportAgent } from '@/lib/agents/dailyReport';
 import { isValidDailyReportDate, resolveDailyReportDate } from '@/lib/agents/dailyReportDate';
 import { runDailyReportJob } from '@/lib/agents/dailyReportJob';
 import { getProvider, AiProviderError } from '@/lib/ai';
-import { createDailyReport } from '@/lib/db/articles';
+import { saveDailyReportWithImages } from '@/lib/articles/generatedImages';
 import {
   completeDailyReportRun,
   createDailyReportRun,
   failDailyReportRun,
   updateDailyReportRunProgress,
 } from '@/lib/db/dailyReportRuns';
+import { runArticleQualityReview } from '@/lib/quality/reviewService';
 
 type DailyReportRequestBody = { date?: string };
 
@@ -74,12 +75,10 @@ export async function POST(req: NextRequest) {
         agent.generate(sourceDate, {
           onProgress,
         }),
-      saveDailyReport: (result) =>
-        createDailyReport({
-          title: result.title,
-          content: result.content,
-          metadata: result.metadata,
-        }),
+      saveDailyReport: saveDailyReportWithImages,
+      reviewArticle: async (articleId, result) => {
+        await runArticleQualityReview(articleId, aiProvider, { evidence: result.evidence });
+      },
     });
 
     return NextResponse.json(

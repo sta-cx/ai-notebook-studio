@@ -15,6 +15,10 @@ interface AihotRaw {
   publishedAt?: string;
   summary?: string;
   score?: number;
+  imageUrl?: string;
+  image?: string;
+  coverImage?: string;
+  thumbnailUrl?: string;
 }
 
 interface AihotResponse {
@@ -33,6 +37,9 @@ export function mapAihotItem(raw: AihotRaw): NormalizedItem {
     summary: raw.summary,
     score: raw.score,
     publishTime: raw.publishedAt,
+    imageUrl: raw.imageUrl ?? raw.image ?? raw.coverImage ?? raw.thumbnailUrl,
+    imageDescription:
+      raw.imageUrl || raw.image || raw.coverImage || raw.thumbnailUrl ? raw.title : undefined,
   };
 }
 

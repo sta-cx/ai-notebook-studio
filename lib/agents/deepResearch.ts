@@ -14,6 +14,15 @@ export interface VerificationResult {
   confidence: number;
   /** 验证理由 */
   reasoning: string;
+  /** 抓取到的原文；验证失败时为 null */
+  originalContent: string | null;
+}
+
+/** 已通过深度验证、可直接进入写作阶段的新闻证据。 */
+export interface ResearchedNews extends NewsCandidate {
+  originalContent: string;
+  confidence: number;
+  reasoning: string;
 }
 
 interface ContentAnalysis {
@@ -33,25 +42,25 @@ export class DeepResearchAgent {
    * @param candidates 候选新闻列表
    * @returns 验证通过的新闻列表
    */
-  async verify(candidates: NewsCandidate[]): Promise<NewsCandidate[]> {
-    // 优先验证前 20 条
+  async verify(candidates: NewsCandidate[]): Promise<ResearchedNews[]> {
+    // 控制研究成本：只验证前 20 条；未抓取原文的条目不得进入写作。
     const priority = candidates.slice(0, 20);
-    const rest = candidates.slice(20);
 
-    // 批量验证，最多 5 个并发
+    // 批量验证，当前限制为 2 个并发
     const results = await this.verifyBatch(priority, 2);
 
     // 过滤出通过验证的高质量新闻
-    const verified = results
+    return results
       .filter(r => r.isVerified && r.confidence > 0.7)
-      .map(r => r.news);
-
-    // 降级：剩余新闻简单过滤（标题长度 + URL 格式）
-    const fallback = rest.filter(
-      n => n.title.length >= 10 && n.url.startsWith('http')
-    );
-
-    return [...verified, ...fallback.slice(0, 10)];
+      .flatMap((result) => {
+        if (!result.originalContent) return [];
+        return [{
+          ...result.news,
+          originalContent: result.originalContent,
+          confidence: result.confidence,
+          reasoning: result.reasoning,
+        }];
+      });
   }
 
   /**
@@ -91,6 +100,7 @@ export class DeepResearchAgent {
         isVerified: false,
         confidence: 0.3,
         reasoning: '无法访问原文',
+        originalContent: null,
       };
     }
 
@@ -101,6 +111,7 @@ export class DeepResearchAgent {
         isVerified: analysis.score > 0.7,
         confidence: analysis.score,
         reasoning: analysis.reasoning,
+        originalContent: content,
       };
     } catch (error) {
       console.warn('AI 分析失败', error);
@@ -109,6 +120,7 @@ export class DeepResearchAgent {
         isVerified: false,
         confidence: 0.5,
         reasoning: 'AI 分析异常',
+        originalContent: content,
       };
     }
   }

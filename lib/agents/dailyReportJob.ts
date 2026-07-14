@@ -1,6 +1,7 @@
 import { AiProviderError } from '../ai';
 import type { DailyReportProgress, DailyReportResult } from './dailyReport';
 import type { DailyReportRunRow } from '../db/types';
+import { checkDailyReport } from '../publish/checklist';
 
 export type DailyReportJobEvent =
   | { event: 'progress'; data: DailyReportProgress }
@@ -38,6 +39,8 @@ export interface DailyReportJobDeps {
     onProgress: (progress: DailyReportProgress) => void,
   ) => Promise<DailyReportResult>;
   saveDailyReport: (result: DailyReportResult) => Promise<number>;
+  /** 草稿保存后的质量审校；失败不删除草稿，也不把日报任务改为失败。 */
+  reviewArticle?: (articleId: number, result: DailyReportResult) => Promise<void>;
   onEvent?: (event: DailyReportJobEvent) => void;
 }
 
@@ -81,15 +84,26 @@ export async function runDailyReportJob(
     emitProgress(initialProgress);
 
     const result = await deps.generate(sourceDate, emitProgress);
+    const validation = checkDailyReport(result.content);
+    if (!validation.passed) {
+      throw new Error(`日报格式校验失败，草稿未保存：${validation.hardFailures.join('；')}`);
+    }
 
     const savingProgress: DailyReportProgress = {
       step: 'saving',
-      message: '正在保存日报草稿',
+      message: '正在保存日报草稿并准备 AI 封面',
     };
     emitProgress(savingProgress);
     await progressWriteChain;
 
     const articleId = await deps.saveDailyReport(result);
+    if (deps.reviewArticle) {
+      try {
+        await deps.reviewArticle(articleId, result);
+      } catch (error) {
+        console.warn('[dailyReportJob] 自动事实审校失败，日报草稿已保留', error);
+      }
+    }
     const completedRun = await deps.completeRun(run.id, {
       articleId,
       metadata: result.metadata,

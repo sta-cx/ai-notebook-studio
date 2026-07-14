@@ -13,7 +13,8 @@ import { loadPublishDepsConfig, type PublishDepsConfig } from './config';
 import { stripC2pa } from './png';
 import { detectImageMime, readResponseBytes, safeFetch } from '@/lib/net/safeFetch';
 
-const MAX_GENERATED_IMAGE_BYTES = 20 * 1024 * 1024;
+const MAX_GENERATED_IMAGE_BYTES = 10 * 1024 * 1024;
+const WECHAT_COVER_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif']);
 
 /** 长宽比 → 请求尺寸。网关按比例自行归一化分辨率，这里给标准值。 */
 const ASPECT_RATIO_SIZE: Record<string, string> = {
@@ -95,7 +96,7 @@ export async function generateCoverDataUrl(
   if (item?.b64_json) {
     png = Buffer.from(item.b64_json, 'base64');
     if (png.length > MAX_GENERATED_IMAGE_BYTES) {
-      throw new Error('封面生成失败: 图片超过 20 MB 限制');
+      throw new Error('封面生成失败: 图片超过 10 MB 限制');
     }
     mime = detectImageMime(png) ?? '';
     if (!mime) throw new Error('封面生成失败: 响应不是有效图片');
@@ -132,6 +133,9 @@ export async function generateCoverDataUrl(
       `封面生成失败: 响应缺少 b64_json/url（${JSON.stringify(json).slice(0, 300)}）`,
     );
   }
+  if (!WECHAT_COVER_MIME_TYPES.has(mime)) {
+    throw new Error(`封面生成失败: 图片格式 ${mime} 不支持微信公众号封面`);
+  }
   try {
     [png] = stripC2pa(png);
   } catch {
@@ -153,6 +157,25 @@ export function buildDailyCoverPrompt(title: string, keywords: string[] = []): s
     `卡片内主标题"${title}"加粗居中大字，下方副标题"${kw}"较小字号。`,
     '搭配简洁扁平化线条图标（芯片、机器人、数据图表等 AI 元素）做装饰。',
     '中文衬线字体，排版干净留白，专业温暖。无水印、无 logo、无页码。',
+  ].join('');
+}
+
+/** 构造普通文章的 16:9 编辑封面 prompt。 */
+export function buildArticleCoverPrompt(
+  title: string,
+  opts: { summary?: string | null; keywords?: string[]; suggestion?: string | null } = {},
+): string {
+  const details = [
+    opts.summary?.trim().slice(0, 180),
+    opts.keywords?.slice(0, 4).join('、'),
+    opts.suggestion?.trim().slice(0, 240),
+  ].filter(Boolean).join('；');
+  return [
+    '中文科技内容文章封面，横版 16:9 比例，现代编辑插画风格。',
+    `主题标题：${title.slice(0, 100)}。`,
+    details ? `内容线索：${details}。` : '',
+    '画面要有清晰视觉主体与适度留白，适合微信公众号封面；不使用品牌 logo、二维码或水印。',
+    '除非能准确渲染，否则不要在画面中放置文字。',
   ].join('');
 }
 

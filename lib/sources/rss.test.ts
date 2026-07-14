@@ -1,6 +1,12 @@
-import { describe, expect, it } from 'vitest';
-import { filterRssItemsForDate, mapRssItem } from './rss';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fetchRss, filterRssItemsForDate, mapRssItem } from './rss';
 import type { NormalizedItem } from './types';
+
+vi.mock('node:dns/promises', () => ({
+  lookup: vi.fn(async () => [{ address: '93.184.216.34', family: 4 }]),
+}));
+
+afterEach(() => vi.unstubAllGlobals());
 
 function item(publishTime?: string): NormalizedItem {
   return { title: 'item', url: 'https://example.com', source: 'test', rawContent: '', publishTime };
@@ -37,6 +43,55 @@ describe('mapRssItem', () => {
   it('prefers contentSnippet over content', () => {
     const n = mapRssItem({ title: 'T', contentSnippet: 'snip', content: '<p>full</p>' }, 'S');
     expect(n.rawContent).toBe('snip');
+  });
+
+  it('extracts enclosure, media and content images', () => {
+    expect(
+      mapRssItem(
+        {
+          title: 'T',
+          link: 'https://example.com/post',
+          enclosure: { url: '/cover.jpg', type: 'image/jpeg' },
+        },
+        'S',
+      ).imageUrl,
+    ).toBe('https://example.com/cover.jpg');
+    expect(
+      mapRssItem(
+        {
+          title: 'T',
+          link: 'https://example.com/post',
+          'media:thumbnail': { $: { url: 'https://cdn.example.com/thumb.png' } },
+        },
+        'S',
+      ).imageUrl,
+    ).toBe('https://cdn.example.com/thumb.png');
+    expect(
+      mapRssItem(
+        {
+          title: 'T',
+          link: 'https://example.com/post',
+          'content:encoded': '<p>正文</p><img data-src="/body.webp">',
+        },
+        'S',
+      ).imageUrl,
+    ).toBe('https://example.com/body.webp');
+  });
+
+  it('rss-parser 保留 media:content 自定义字段', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(
+          `<?xml version="1.0"?><rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel><title>Feed</title><item><title>News</title><link>https://example.com/news</link><media:content url="https://cdn.example.com/news.jpg" type="image/jpeg" /></item></channel></rss>`,
+          { headers: { 'content-type': 'application/rss+xml' } },
+        ),
+      ),
+    );
+
+    const items = await fetchRss({ id: 1, name: 'Feed', url: 'https://example.com/rss', enabled: true });
+
+    expect(items[0].imageUrl).toBe('https://cdn.example.com/news.jpg');
   });
 });
 

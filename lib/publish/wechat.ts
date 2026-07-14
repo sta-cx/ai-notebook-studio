@@ -145,13 +145,12 @@ export class WechatPublisher {
     const url = `https://api.weixin.qq.com/cgi-bin/material/add_material?access_token=${token}&type=image`;
 
     // 下载图片
-    const imageBuffer = await this.downloadImage(imageUrl);
-    const filename = this.extractFilename(imageUrl);
-    const contentType = this.getContentType(filename);
+    const image = await this.downloadImage(imageUrl);
+    const filename = this.extractFilename(imageUrl, image.mime);
 
     // 构造 multipart/form-data
     const formData = new FormData();
-    const blob = new Blob([new Uint8Array(imageBuffer)], { type: contentType });
+    const blob = new Blob([new Uint8Array(image.buffer)], { type: image.mime });
     formData.append('media', blob, filename);
 
     const resp = await fetch(url, {
@@ -177,12 +176,11 @@ export class WechatPublisher {
 
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
       try {
-        const imageBuffer = await this.downloadImage(imageUrl);
-        const filename = this.extractFilename(imageUrl);
-        const contentType = this.getContentType(filename);
+        const image = await this.downloadImage(imageUrl);
+        const filename = this.extractFilename(imageUrl, image.mime);
 
         const formData = new FormData();
-        const blob = new Blob([new Uint8Array(imageBuffer)], { type: contentType });
+        const blob = new Blob([new Uint8Array(image.buffer)], { type: image.mime });
         formData.append('media', blob, filename);
 
         const resp = await fetch(url, {
@@ -359,14 +357,15 @@ export class WechatPublisher {
   /**
    * 下载图片（支持远程 URL 和 base64）
    */
-  private async downloadImage(url: string): Promise<Buffer> {
+  private async downloadImage(url: string): Promise<{ buffer: Buffer; mime: string }> {
     // base64 图片
     if (url.startsWith('data:image/')) {
       const base64 = url.split(',')[1];
       const buffer = Buffer.from(base64 ?? '', 'base64');
       if (buffer.length > MAX_IMAGE_BYTES) throw new Error('图片超过 10 MB 限制');
-      if (!detectImageMime(buffer)) throw new Error('图片内容格式无效');
-      return buffer;
+      const mime = detectImageMime(buffer);
+      if (!mime) throw new Error('图片内容格式无效');
+      return { buffer, mime };
     }
 
     // 远程 URL
@@ -389,26 +388,21 @@ export class WechatPublisher {
     if (declaredType && declaredType !== detectedType) {
       throw new Error(`下载图片失败: 图片类型不匹配 (${declaredType} != ${detectedType})`);
     }
-    return buffer;
+    return { buffer, mime: detectedType };
   }
 
-  private extractFilename(url: string): string {
-    if (url.startsWith('data:image/')) {
-      return 'image.png';
-    }
-    const parts = url.split('/').pop()?.split('?')[0] || 'image.jpg';
-    return parts;
-  }
-
-  private getContentType(filename: string): string {
-    const ext = filename.split('.').pop()?.toLowerCase();
-    const types: Record<string, string> = {
-      jpg: 'image/jpeg',
-      jpeg: 'image/jpeg',
-      png: 'image/png',
-      gif: 'image/gif'
+  private extractFilename(url: string, mime: string): string {
+    const extension: Record<string, string> = {
+      'image/jpeg': 'jpg',
+      'image/png': 'png',
+      'image/gif': 'gif',
+      'image/webp': 'webp',
     };
-    return types[ext || ''] || 'image/jpeg';
+    const ext = extension[mime] ?? 'jpg';
+    if (url.startsWith('data:image/')) return `image.${ext}`;
+    const raw = url.split('/').pop()?.split('?')[0] || 'image';
+    const base = raw.replace(/\.[a-z0-9]+$/i, '') || 'image';
+    return `${base}.${ext}`;
   }
 
   private truncate(str: string, len: number): string {

@@ -7,9 +7,11 @@ import {
   type FormatterAvailability,
 } from './format';
 import type { FormatterScriptSource } from './config';
+import type { QualityReviewSnapshot, QualityReviewState } from '../quality/types';
 
 export type PublishPreflightCheckKey =
   | 'article'
+  | 'content_quality'
   | 'daily_report'
   | 'wechat_config'
   | 'formatter'
@@ -25,6 +27,13 @@ export interface FormatterPreflightContext {
 
 export interface PublishPreflightCheckContext {
   formatter?: FormatterPreflightContext;
+  quality?: {
+    state: QualityReviewState;
+    reviewId: number | null;
+    blockingFindings: number;
+    warningFindings: number;
+    reviewedAt: string | null;
+  };
 }
 
 export interface PublishPreflightCheck {
@@ -56,6 +65,7 @@ export interface WechatPublishPreflightConfig {
 export interface WechatPublishPreflightDeps {
   article: ArticleRow;
   config: WechatPublishPreflightConfig;
+  quality?: QualityReviewSnapshot;
   coverImageUrl?: string;
   checkFormatterAvailable?: () => Promise<FormatterAvailability>;
 }
@@ -64,6 +74,57 @@ const ARTICLE_EMPTY_MESSAGE = '文章标题或正文为空';
 const WECHAT_CONFIG_MISSING_MESSAGE = '微信公众号 AppID 或 AppSecret 未配置';
 const COVER_GENERATE_WARNING_MESSAGE = '未找到现成封面，真实发布时会调用生图接口生成封面';
 const COVER_MISSING_BLOCKER_MESSAGE = '未找到封面，且生图 API Key 未配置';
+
+function qualityPreflightCheck(quality?: QualityReviewSnapshot): PublishPreflightCheck {
+  const state = quality?.state ?? 'missing';
+  const findings = quality?.review?.findings ?? [];
+  const context = {
+    quality: {
+      state,
+      reviewId: quality?.review?.id ?? null,
+      blockingFindings: findings.filter((finding) => finding.severity === 'blocking').length,
+      warningFindings: findings.filter((finding) => finding.severity === 'warning').length,
+      reviewedAt: quality?.review?.completed_at ?? null,
+    },
+  };
+
+  if (state === 'passed' || state === 'approved') {
+    return check(
+      'content_quality',
+      '事实审校',
+      'ok',
+      state === 'approved' ? '事实风险已逐项人工复核' : '事实审校通过',
+      undefined,
+      context,
+    );
+  }
+  if (state === 'warning') {
+    return check(
+      'content_quality',
+      '事实审校',
+      'warning',
+      '事实审校存在非阻断提醒',
+      '建议发布前查看事实审校详情。',
+      context,
+    );
+  }
+
+  const messages: Record<Exclude<QualityReviewState, 'passed' | 'approved' | 'warning'>, string> = {
+    missing: '尚未完成事实审校',
+    running: '事实审校仍在进行中',
+    needs_review: `存在 ${context.quality.blockingFindings} 项未复核的事实风险`,
+    failed: '事实审校失败，请重试',
+    stale: '文章已修改，事实审校结果已过期',
+  };
+  return check(
+    'content_quality',
+    '事实审校',
+    'blocking',
+    messages[state],
+    '请完成事实审校，并处理所有阻断项。',
+    context,
+  );
+}
 
 const IMAGE_DATA_URL_RE = /^data:image\/(?:png|jpe?g|gif);base64,[a-z0-9+/=]+$/i;
 const HTML_IMAGE_RE = /<img[^>]+src="([^"]+)"/i;
@@ -220,6 +281,12 @@ export async function runWechatPublishPreflight(
     checks.push(check('article', '文章内容', 'ok', '文章标题与正文已填写'));
   }
 
+  if (title && content) {
+    checks.push(qualityPreflightCheck(deps.quality));
+  } else {
+    checks.push(check('content_quality', '事实审校', 'ok', '正文为空，已跳过事实审校'));
+  }
+
   if (content && shouldCheckDailyReport(article, content)) {
     const dailyReport = checkDailyReport(content);
     if (dailyReport.hardFailures.length > 0) {
@@ -229,7 +296,7 @@ export async function runWechatPublishPreflight(
           '日报规范',
           'blocking',
           dailyReport.hardFailures.join('；'),
-          '请按日报规范补齐必需板块、标题和引导/结尾块。',
+          '可由系统自动补齐固定结构并保存，不会改写新闻事实。',
         ),
       );
     } else if (dailyReport.warnings.length > 0) {

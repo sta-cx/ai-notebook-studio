@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   runWechatPublishPreflight: vi.fn(),
   resolveWechatPublishCoverImageUrl: vi.fn(),
   contentNeedsWechatFormatter: vi.fn(),
+  getArticleQualitySnapshot: vi.fn(),
 }));
 
 vi.mock('@/lib/db/client', () => ({
@@ -53,6 +54,10 @@ vi.mock('@/lib/publish/preflight', () => ({
   runWechatPublishPreflight: mocks.runWechatPublishPreflight,
   resolveWechatPublishCoverImageUrl: mocks.resolveWechatPublishCoverImageUrl,
   contentNeedsWechatFormatter: mocks.contentNeedsWechatFormatter,
+}));
+
+vi.mock('@/lib/quality/reviewService', () => ({
+  getArticleQualitySnapshot: mocks.getArticleQualitySnapshot,
 }));
 
 const article: ArticleRow = {
@@ -109,6 +114,8 @@ const preflightFail = {
   summary: '发布预检未通过：1 项阻断',
 };
 
+const quality = { state: 'passed', review: null, resolutions: [] };
+
 function request(body: unknown): Request {
   return new Request('http://localhost/api/publish/wechat', {
     method: 'POST',
@@ -149,6 +156,7 @@ describe('POST /api/publish/wechat', () => {
     mocks.runWechatPublishPreflight.mockResolvedValue(preflightPass);
     mocks.resolveWechatPublishCoverImageUrl.mockReturnValue('https://example.com/cover.png');
     mocks.contentNeedsWechatFormatter.mockReturnValue(false);
+    mocks.getArticleQualitySnapshot.mockResolvedValue(quality);
   });
 
   it('rejects malformed request bodies', async () => {
@@ -187,6 +195,7 @@ describe('POST /api/publish/wechat', () => {
         wechat: { appId: 'wx-test-app-id', appSecret: 'wx-test-app-secret' },
         imageApiKey: 'image-key',
       },
+      quality,
       coverImageUrl: 'https://example.com/manual-cover.png',
     });
     expect(mocks.insertPublishHistory).toHaveBeenCalledWith(

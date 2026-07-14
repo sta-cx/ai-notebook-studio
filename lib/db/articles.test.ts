@@ -4,6 +4,8 @@ import {
   listArticles,
   getArticle,
   updateArticle,
+  updateArticleContentIfUnchanged,
+  updateArticleCoverIfUnchanged,
   deleteArticle,
 } from './articles';
 
@@ -29,6 +31,8 @@ describe.skipIf(!hasDb)('db/articles (integration)', () => {
       status: 'published',
     });
     try {
+      expect(a1.version).toMatch(/^\d+$/);
+
       // q 全文：仅 a1 含 uniq
       const byQ = await listArticles({ q: uniq, pageSize: 10 });
       expect(byQ.total).toBe(1);
@@ -64,6 +68,42 @@ describe.skipIf(!hasDb)('db/articles (integration)', () => {
       expect(upd?.status).toBe('published');
       expect(upd?.is_favorite).toBe(true);
       expect(upd?.tags).toEqual(['x']);
+      expect(upd?.version).toMatch(/^\d+$/);
+      expect(upd?.version).not.toBe(a1.version);
+
+      // xmin 行版本：旧 token 不能覆盖，新 token 写回后必须继续轮换。
+      expect(
+        await updateArticleCoverIfUnchanged(
+          a1.id,
+          a1.version!,
+          'data:image/png;base64,c3RhbGU=',
+        ),
+      ).toBeNull();
+
+      const contentUpdated = await updateArticleContentIfUnchanged(a1.id, upd!.version!, {
+        title: `标题A 修复 ${uniq}`,
+        content: `修复后的正文 ${uniq}`,
+      });
+      expect(contentUpdated?.title).toBe(`标题A 修复 ${uniq}`);
+      expect(contentUpdated?.version).toMatch(/^\d+$/);
+      expect(contentUpdated?.version).not.toBe(upd?.version);
+
+      expect(
+        await updateArticleCoverIfUnchanged(
+          a1.id,
+          upd!.version!,
+          'data:image/png;base64,c3RhbGU=',
+        ),
+      ).toBeNull();
+
+      const coverUpdated = await updateArticleCoverIfUnchanged(
+        a1.id,
+        contentUpdated!.version!,
+        'data:image/png;base64,Y292ZXI=',
+      );
+      expect(coverUpdated?.cover_suggestion).toBe('data:image/png;base64,Y292ZXI=');
+      expect(coverUpdated?.version).toMatch(/^\d+$/);
+      expect(coverUpdated?.version).not.toBe(contentUpdated?.version);
 
       // isFavorite 筛选（用替换后的 tag 'x' 隔离）
       const favs = await listArticles({ tag: 'x', isFavorite: true });

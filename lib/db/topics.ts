@@ -10,6 +10,7 @@ export interface NewTopic {
   url: string | null;
   score: number;
   publish_time?: string | null;
+  image_url?: string | null;
   recommended_columns?: { columnId: number; score: number }[] | null;
 }
 
@@ -19,6 +20,21 @@ export interface TopicFilters {
   minScore?: number;
   page?: number;
   pageSize?: number;
+}
+
+export interface TopicSourceCount {
+  source: string;
+  count: number;
+}
+
+export async function listTopicSources(): Promise<TopicSourceCount[]> {
+  return query<TopicSourceCount>(
+    `SELECT source, count(*)::int AS count
+     FROM topic
+     WHERE source IS NOT NULL AND btrim(source) <> ''
+     GROUP BY source
+     ORDER BY count DESC, source ASC`,
+  );
 }
 
 export async function listTopics(
@@ -44,7 +60,7 @@ export async function listTopics(
 
   const items = await query<TopicRow>(
     `SELECT * FROM topic ${whereSql}
-     ORDER BY score DESC, publish_time DESC NULLS LAST
+     ORDER BY score DESC, publish_time DESC NULLS LAST, id DESC
      LIMIT $${whereParams.length + 1} OFFSET $${whereParams.length + 2}`,
     [...whereParams, pageSize, (page - 1) * pageSize],
   );
@@ -60,16 +76,27 @@ export async function getTopic(id: number): Promise<TopicRow | null> {
   return rows[0] ?? null;
 }
 
+export async function listTopicsMissingImages(limit = 20): Promise<TopicRow[]> {
+  return query<TopicRow>(
+    `SELECT * FROM topic
+     WHERE image_url IS NULL AND url IS NOT NULL AND url <> ''
+     ORDER BY score DESC, publish_time DESC NULLS LAST
+     LIMIT $1`,
+    [limit],
+  );
+}
+
 export async function insertTopic(t: NewTopic): Promise<TopicRow> {
   const rows = await query<TopicRow>(
-    `INSERT INTO topic (title, summary, raw_content, source, url, score, publish_time, recommended_columns, status)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'new') RETURNING *`,
+    `INSERT INTO topic (title, summary, raw_content, source, url, image_url, score, publish_time, recommended_columns, status)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'new') RETURNING *`,
     [
       t.title,
       t.summary,
       t.raw_content,
       t.source,
       t.url,
+      t.image_url ?? null,
       t.score,
       t.publish_time ?? null,
       t.recommended_columns ? JSON.stringify(t.recommended_columns) : null,
@@ -80,7 +107,12 @@ export async function insertTopic(t: NewTopic): Promise<TopicRow> {
 
 export async function updateTopic(
   id: number,
-  patch: { score?: number; status?: string; recommended_columns?: { columnId: number; score: number }[] | null },
+  patch: {
+    score?: number;
+    status?: string;
+    recommended_columns?: { columnId: number; score: number }[] | null;
+    image_url?: string | null;
+  },
 ): Promise<TopicRow | null> {
   const set: string[] = [];
   const params: unknown[] = [];
@@ -95,6 +127,10 @@ export async function updateTopic(
   if (patch.recommended_columns !== undefined) {
     params.push(patch.recommended_columns ? JSON.stringify(patch.recommended_columns) : null);
     set.push(`recommended_columns = $${params.length}`);
+  }
+  if (patch.image_url !== undefined) {
+    params.push(patch.image_url);
+    set.push(`image_url = $${params.length}`);
   }
   if (!set.length) return getTopic(id);
   params.push(id);

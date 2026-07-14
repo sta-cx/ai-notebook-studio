@@ -4,6 +4,7 @@ import { GET } from './route';
 
 const mocks = vi.hoisted(() => ({
   getArticle: vi.fn(),
+  getArticleQualitySnapshot: vi.fn(),
   loadWechatPublishPreflightConfig: vi.fn(),
   runWechatPublishPreflight: vi.fn(),
 }));
@@ -15,6 +16,10 @@ vi.mock('@/lib/db/articles', () => ({
 vi.mock('@/lib/publish/preflight', () => ({
   loadWechatPublishPreflightConfig: mocks.loadWechatPublishPreflightConfig,
   runWechatPublishPreflight: mocks.runWechatPublishPreflight,
+}));
+
+vi.mock('@/lib/quality/reviewService', () => ({
+  getArticleQualitySnapshot: mocks.getArticleQualitySnapshot,
 }));
 
 const article: ArticleRow = {
@@ -64,6 +69,8 @@ const preflightResult = {
   summary: '发布预检通过',
 };
 
+const quality = { state: 'passed', review: null, resolutions: [] };
+
 function request(path = '/api/articles/42/publish/wechat/preflight'): Request {
   return new Request(`http://localhost${path}`);
 }
@@ -78,6 +85,7 @@ describe('GET /api/articles/[id]/publish/wechat/preflight', () => {
     mocks.getArticle.mockResolvedValue(article);
     mocks.loadWechatPublishPreflightConfig.mockResolvedValue(config);
     mocks.runWechatPublishPreflight.mockResolvedValue(preflightResult);
+    mocks.getArticleQualitySnapshot.mockResolvedValue(quality);
   });
 
   it('runs preflight for the requested article', async () => {
@@ -93,6 +101,7 @@ describe('GET /api/articles/[id]/publish/wechat/preflight', () => {
     expect(mocks.runWechatPublishPreflight).toHaveBeenCalledWith({
       article,
       config,
+      quality,
       coverImageUrl: 'https://example.com/cover.png',
     });
   });

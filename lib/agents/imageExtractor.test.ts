@@ -73,6 +73,34 @@ describe('ImageExtractor', () => {
     });
   });
 
+  it('优先使用懒加载真图，且不会误伤 uploads 路径', async () => {
+    fetchMock.mockResolvedValue(
+      new Response(
+        '<img src="/placeholder.png" data-original="/wp-content/uploads/2026/07/story.jpg" alt="新闻现场">',
+        { status: 200, headers: { 'content-type': 'text/html' } },
+      ),
+    );
+
+    const result = await new ImageExtractor().extractFromUrl('https://example.com/post');
+
+    expect(result).toEqual({
+      url: 'https://example.com/wp-content/uploads/2026/07/story.jpg',
+      description: '新闻现场',
+    });
+  });
+
+  it('从 srcset 选择分辨率最大的候选', async () => {
+    fetchMock.mockResolvedValue(
+      new Response(
+        '<picture><source srcset="/large.jpg 1280w, /small.jpg 480w, /medium.jpg 960w"><img src="/small.jpg" alt="发布会"></picture>',
+        { status: 200, headers: { 'content-type': 'text/html' } },
+      ),
+    );
+
+    const result = await new ImageExtractor().extractFromUrl('https://example.com/post');
+    expect(result?.url).toBe('https://example.com/large.jpg');
+  });
+
   it('无配图时返回 null', async () => {
     fetchMock.mockResolvedValue(new Response('<html><body>No images</body></html>', { status: 200 }));
 
@@ -88,5 +116,39 @@ describe('ImageExtractor', () => {
     const result = await extractor.extractFromUrl('https://example.com/fail');
 
     expect(result).toBeNull();
+  });
+
+  it('拒绝私网图片和伪图片响应', async () => {
+    const extractor = new ImageExtractor();
+    await expect(
+      extractor.validateSourceImage('http://127.0.0.1/private.jpg'),
+    ).resolves.toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    fetchMock.mockResolvedValue(
+      new Response('<html>not an image</html>', {
+        status: 200,
+        headers: { 'content-type': 'image/png' },
+      }),
+    );
+    await expect(
+      extractor.validateSourceImage('https://example.com/fake.jpg'),
+    ).resolves.toBeNull();
+  });
+
+  it('校验图片签名而不只信任响应 Content-Type', async () => {
+    fetchMock.mockResolvedValue(
+      new Response(
+        new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]),
+        { status: 200, headers: { 'content-type': 'image/png' } },
+      ),
+    );
+
+    await expect(
+      new ImageExtractor().validateSourceImage('https://example.com/real.png', '真实图片'),
+    ).resolves.toEqual({
+      url: 'https://example.com/real.png',
+      description: '真实图片',
+    });
   });
 });

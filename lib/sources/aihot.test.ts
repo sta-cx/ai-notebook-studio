@@ -14,6 +14,7 @@ describe('mapAihotItem', () => {
       publishedAt: '2026-06-19T09:48:28Z',
       summary: '摘要',
       score: 77,
+      imageUrl: 'https://cdn.example.com/cover.jpg',
     });
     expect(n).toMatchObject({
       title: '标题',
@@ -22,6 +23,7 @@ describe('mapAihotItem', () => {
       summary: '摘要',
       score: 77,
       publishTime: '2026-06-19T09:48:28Z',
+      imageUrl: 'https://cdn.example.com/cover.jpg',
     });
     expect(n.rawContent).toBe('摘要');
   });

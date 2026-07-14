@@ -1,8 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import {
   AlertTriangle,
+  ArrowRight,
   CheckCircle2,
   Clock3,
   ExternalLink,
@@ -12,8 +14,9 @@ import {
   RefreshCw,
   Send,
   ShieldCheck,
+  WandSparkles,
 } from 'lucide-react';
-import type { PublishHistoryRow } from '@/lib/db/types';
+import type { ArticleRow, PublishHistoryRow } from '@/lib/db/types';
 import type {
   FormatterPreflightContext,
   PublishPreflightCheck,
@@ -55,12 +58,24 @@ interface PublishResponse {
   preflight: PublishPreflightResult;
 }
 
+interface DailyReportRepairResponse {
+  article: ArticleRow;
+  changed: boolean;
+  fixed: string[];
+}
+
 export interface WechatPublishControlProps {
   articleId: number;
   articleUpdatedAt: string;
+  articleVersion?: string;
+  preflightRefreshKey?: number;
   dirty?: boolean;
+  disabled?: boolean;
   onPublished?: () => void | Promise<void>;
   onBusyChange?: (busy: boolean) => void;
+  onEditArticle?: (checkKey: 'article' | 'daily_report') => void;
+  onReviewContent?: () => void;
+  onArticleRepaired?: (article: ArticleRow) => void | Promise<void>;
 }
 
 const CHECK_LABELS: Record<PublishPreflightSeverity, string> = {
@@ -118,15 +133,22 @@ function errorMessage(value: unknown, fallback: string): string {
 export function WechatPublishControl({
   articleId,
   articleUpdatedAt,
+  articleVersion,
+  preflightRefreshKey = 0,
   dirty = false,
+  disabled = false,
   onPublished,
   onBusyChange,
+  onEditArticle,
+  onReviewContent,
+  onArticleRepaired,
 }: WechatPublishControlProps) {
   const [preflight, setPreflight] = useState<PublishPreflightResult | null>(null);
   const [history, setHistory] = useState<PublishHistoryRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [runningDryRun, setRunningDryRun] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [repairingDailyReport, setRepairingDailyReport] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -135,12 +157,14 @@ export function WechatPublishControl({
   const historySeqRef = useRef(0);
   const revisionRef = useRef(articleUpdatedAt);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (
+    { preserveError = false }: { preserveError?: boolean } = {},
+  ) => {
     const requestSeq = ++preflightSeqRef.current;
     const historySeq = ++historySeqRef.current;
     const revision = articleUpdatedAt;
     setLoading(true);
-    setError(null);
+    if (!preserveError) setError(null);
     const [preflightResult, historyResult] = await Promise.allSettled([
       apiGet<PublishPreflightResult>(`/api/articles/${articleId}/publish/wechat/preflight`),
       apiGet<PublishHistoryResponse>(`/api/articles/${articleId}/publish-history?limit=5`),
@@ -165,7 +189,7 @@ export function WechatPublishControl({
     if (historyCurrent) {
       if (historyResult.status === 'fulfilled') {
         setHistory(historyResult.value.items);
-      } else if (preflightResult.status === 'fulfilled') {
+      } else if (preflightResult.status === 'fulfilled' && !preserveError) {
         setError(errorMessage(historyResult.reason, '发布历史加载失败'));
       }
     }
@@ -200,13 +224,13 @@ export function WechatPublishControl({
       preflightSeqRef.current += 1;
       historySeqRef.current += 1;
     };
-  }, [articleUpdatedAt, load]);
+  }, [articleUpdatedAt, load, preflightRefreshKey]);
 
   const canApplyOperationResult = (revision: string) =>
     mountedRef.current && revision === revisionRef.current;
 
-  const busy = loading || runningDryRun || publishing;
-  const operationBusy = runningDryRun || publishing;
+  const busy = loading || runningDryRun || publishing || repairingDailyReport || disabled;
+  const operationBusy = runningDryRun || publishing || repairingDailyReport;
   const canPublish = !!preflight?.canPublish && !dirty && !busy;
 
   useEffect(() => {
@@ -271,9 +295,45 @@ export function WechatPublishControl({
       if (canApplyOperationResult(operationRevision)) {
         setError(errorMessage(e, '发布失败'));
       }
-      await loadHistory({ silent: true });
+      await load({ preserveError: true });
     } finally {
       if (mountedRef.current) setPublishing(false);
+    }
+  };
+
+  const repairDailyReport = async () => {
+    if (dirty || busy) return;
+    if (!articleVersion) {
+      setError('文章版本信息缺失，请刷新页面后重试');
+      return;
+    }
+    const operationRevision = revisionRef.current;
+    setRepairingDailyReport(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await apiPost<DailyReportRepairResponse>(
+        `/api/articles/${articleId}/repair/daily-report`,
+        { expectedVersion: articleVersion },
+      );
+      if (canApplyOperationResult(operationRevision)) {
+        setNotice(
+          result.changed
+            ? `已自动修复日报结构${result.fixed.length ? `（${result.fixed.length} 项）` : ''}`
+            : '日报结构已符合规范',
+        );
+      }
+      if (onArticleRepaired) {
+        await onArticleRepaired(result.article);
+      } else {
+        await load();
+      }
+    } catch (e) {
+      if (canApplyOperationResult(operationRevision)) {
+        setError(errorMessage(e, '日报自动修复失败'));
+      }
+    } finally {
+      if (mountedRef.current) setRepairingDailyReport(false);
     }
   };
 
@@ -328,7 +388,17 @@ export function WechatPublishControl({
                 正在读取预检结果
               </p>
             ) : preflight ? (
-              preflight.checks.map((check) => <PreflightCheckRow key={check.key} check={check} />)
+              preflight.checks.map((check) => (
+                <PreflightCheckRow
+                  key={check.key}
+                  check={check}
+                  onEditArticle={onEditArticle}
+                  onReviewContent={onReviewContent}
+                  onRepairDailyReport={repairDailyReport}
+                  repairingDailyReport={repairingDailyReport}
+                  repairDisabled={dirty || busy}
+                />
+              ))
             ) : (
               <p className="text-sm text-muted-foreground">暂无预检结果。</p>
             )}
@@ -386,7 +456,34 @@ export function WechatPublishControl({
   );
 }
 
-function PreflightCheckRow({ check }: { check: PublishPreflightCheck }) {
+const SETTINGS_ACTIONS: Partial<
+  Record<PublishPreflightCheck['key'], { href: string; label: string }>
+> = {
+  wechat_config: { href: '/settings#wx-appid', label: '去配置公众号' },
+  formatter: { href: '/settings#wx-format-script', label: '去配置排版器' },
+  cover: { href: '/settings#img-key', label: '去配置封面生成' },
+};
+
+function PreflightCheckRow({
+  check,
+  onEditArticle,
+  onReviewContent,
+  onRepairDailyReport,
+  repairingDailyReport,
+  repairDisabled,
+}: {
+  check: PublishPreflightCheck;
+  onEditArticle?: (checkKey: 'article' | 'daily_report') => void;
+  onReviewContent?: () => void;
+  onRepairDailyReport?: () => void;
+  repairingDailyReport?: boolean;
+  repairDisabled?: boolean;
+}) {
+  const settingsAction = SETTINGS_ACTIONS[check.key];
+  const isArticleAction = check.key === 'article';
+  const isDailyReportAction = check.key === 'daily_report';
+  const isContentQualityAction = check.key === 'content_quality';
+
   return (
     <div className="flex min-w-0 items-start gap-3 rounded-md border px-3 py-2">
       <CheckIcon severity={check.severity} />
@@ -397,6 +494,60 @@ function PreflightCheckRow({ check }: { check: PublishPreflightCheck }) {
         </div>
         <p className="mt-1 break-words text-sm text-muted-foreground">{check.message}</p>
         {check.action && <p className="mt-1 break-words text-xs text-muted-foreground">{check.action}</p>}
+        {isContentQualityAction ? (
+          <div className="mt-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onReviewContent}
+              disabled={!onReviewContent}
+            >
+              查看审校
+              <ArrowRight data-icon="inline-end" />
+            </Button>
+          </div>
+        ) : null}
+        {check.severity === 'blocking' && (isArticleAction || isDailyReportAction || settingsAction) ? (
+          <div className="mt-2">
+            {isDailyReportAction ? (
+              <Button
+                type="button"
+                size="sm"
+                onClick={onRepairDailyReport}
+                disabled={!onRepairDailyReport || repairDisabled}
+              >
+                {repairingDailyReport ? (
+                  <LoaderCircle className="animate-spin" />
+                ) : (
+                  <WandSparkles />
+                )}
+                {repairingDailyReport ? '自动修复中' : '自动修复并保存'}
+              </Button>
+            ) : isArticleAction ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => onEditArticle?.(check.key as 'article' | 'daily_report')}
+                disabled={!onEditArticle}
+              >
+                编辑文章
+                <ArrowRight data-icon="inline-end" />
+              </Button>
+            ) : settingsAction ? (
+              <Button
+                variant="outline"
+                size="sm"
+                nativeButton={false}
+                render={<Link href={settingsAction.href} />}
+              >
+                {settingsAction.label}
+                <ArrowRight data-icon="inline-end" />
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
         {check.context?.formatter ? (
           <FormatterContextDetails context={check.context.formatter} />
         ) : null}

@@ -6,6 +6,11 @@ import { AlertTriangle, CheckCircle2, LoaderCircle, Newspaper, RotateCw } from '
 import type { DailyReportProgress } from '@/lib/agents/dailyReport';
 import type { DailyReportRunRow } from '@/lib/db/types';
 import { ApiClientError, apiGet } from '@/lib/client/api';
+import { extractSseEvents, parseEventData } from '@/lib/client/sse';
+import {
+  dailyReportImageSummary,
+  readDailyReportImageStats,
+} from '@/lib/client/imageUi';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 
@@ -112,6 +117,8 @@ export function DailyReportControl() {
     progressCurrent != null && progressTotal != null && progressTotal > 0
       ? ` (${progressCurrent}/${progressTotal})`
       : '';
+  const imageStats = readDailyReportImageStats(run?.metadata?.imageStats);
+  const imageSummary = isCompleted ? dailyReportImageSummary(imageStats) : null;
 
   const startGeneration = async () => {
     if (loading || sourceRef.current || isRunning || isCompleted) return;
@@ -147,7 +154,7 @@ export function DailyReportControl() {
       void loadLatest({ preserveError: preserveErrorOnRefresh });
     };
 
-    const handleEvent = (event: ServerSentEvent) => {
+    const handleEvent = (event: { event: string; data: string }) => {
       if (settled || !mountedRef.current) return;
       if (event.event === 'progress') {
         const data = parseEventData<DailyReportProgress>(event.data);
@@ -283,6 +290,8 @@ export function DailyReportControl() {
         </p>
       )}
 
+      {imageSummary ? <p className="mt-2 text-xs text-muted-foreground">{imageSummary}</p> : null}
+
       <div className="mt-4 flex flex-wrap gap-2">
         <Button type="button" onClick={() => void startGeneration()} disabled={loading || isRunning || isCompleted}>
           {isCompleted ? (
@@ -305,43 +314,6 @@ export function DailyReportControl() {
       </div>
     </section>
   );
-}
-
-interface ServerSentEvent {
-  event: string;
-  data: string;
-}
-
-export function extractSseEvents(buffer: string): {
-  events: ServerSentEvent[];
-  rest: string;
-} {
-  const events: ServerSentEvent[] = [];
-  let rest = buffer;
-  let separator = /\r?\n\r?\n/.exec(rest);
-
-  while (separator?.index != null) {
-    const frame = rest.slice(0, separator.index);
-    rest = rest.slice(separator.index + separator[0].length);
-    let event = 'message';
-    const data: string[] = [];
-    for (const line of frame.split(/\r?\n/)) {
-      if (line.startsWith('event:')) event = line.slice(6).trimStart();
-      if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
-    }
-    if (data.length) events.push({ event, data: data.join('\n') });
-    separator = /\r?\n\r?\n/.exec(rest);
-  }
-
-  return { events, rest };
-}
-
-function parseEventData<T>(data: string): T | null {
-  try {
-    return JSON.parse(data) as T;
-  } catch {
-    return null;
-  }
 }
 
 async function getGenerationError(response: Response): Promise<string> {

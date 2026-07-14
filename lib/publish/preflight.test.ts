@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { getAllConfig } from '../db/appConfig';
 import type { ArticleRow } from '../db/types';
+import type { QualityReviewSnapshot } from '../quality/types';
 import {
   loadWechatPublishPreflightConfig,
   runWechatPublishPreflight,
@@ -20,21 +21,19 @@ const validDailyContent = `# AI 快讯｜2026.07.05
 今天的 AI 快讯聚焦模型、产品和工具动态。
 :::
 
-## 今日热点
+## 🔥 今日热点
 [来源一](https://example.com/news-1) 今日热点内容。
 
-## 行业风向
+## 📊 行业风向
 [来源二](https://example.com/news-2) 行业风向内容。
 
-## 工具速递
+## 🛠 工具速递
 [来源三](https://example.com/news-3) 工具速递内容。
 
-## 值得一读
+## 📄 值得一读
 [来源四](https://example.com/news-4) 值得一读内容。
 
-:::end
-今天的简报到这里结束。
-:::`;
+:::end[今天的简报到这里结束。]`;
 
 const baseArticle: ArticleRow = {
   id: 42,
@@ -59,6 +58,26 @@ const baseArticle: ArticleRow = {
   updated_at: '2026-07-05T10:00:00.000Z',
 };
 
+const passedQuality: QualityReviewSnapshot = {
+  state: 'passed',
+  review: {
+    id: 9,
+    article_id: 42,
+    content_hash: 'a'.repeat(64),
+    prompt_version: 'fact-review-v1',
+    status: 'completed',
+    verdict: 'pass',
+    summary: '事实有来源支持',
+    findings: [],
+    sources: [],
+    model: 'test',
+    error_message: null,
+    started_at: '2026-07-05T09:30:00.000Z',
+    completed_at: '2026-07-05T09:31:00.000Z',
+  },
+  resolutions: [],
+};
+
 beforeEach(() => {
   mockGetAllConfig.mockReset();
   delete process.env.GPT_IMAGE_API_KEY;
@@ -79,6 +98,7 @@ function makeDeps(
   const { wechat: wechatPatch, ...configRest } = configPatch;
   return {
     article: { ...baseArticle, ...articlePatch },
+    quality: passedQuality,
     config: {
       wechat: {
         appId: 'wx-test-app-id',
@@ -97,6 +117,46 @@ function makeDeps(
 }
 
 describe('runWechatPublishPreflight', () => {
+  it.each([
+    ['missing', '尚未完成事实审校'],
+    ['stale', '事实审校结果已过期'],
+    ['failed', '事实审校失败'],
+    ['running', '仍在进行中'],
+  ] as const)('blocks publish when quality state is %s', async (state, expected) => {
+    const result = await runWechatPublishPreflight({
+      ...makeDeps(),
+      quality: { ...passedQuality, state, review: state === 'missing' ? null : passedQuality.review },
+    });
+    expect(result.canPublish).toBe(false);
+    expect(result.checks).toContainEqual(expect.objectContaining({
+      key: 'content_quality',
+      severity: 'blocking',
+      message: expect.stringContaining(expected),
+    }));
+  });
+
+  it('allows an article after all blocking findings are manually approved', async () => {
+    const result = await runWechatPublishPreflight({
+      ...makeDeps(),
+      quality: {
+        ...passedQuality,
+        state: 'approved',
+        review: {
+          ...passedQuality.review!,
+          verdict: 'block',
+          findings: [{
+            id: 'F1', claim: '风险事实', status: 'uncertain', severity: 'blocking',
+            sourceIds: [], explanation: '人工已核对',
+          }],
+        },
+      },
+    });
+    expect(result.canPublish).toBe(true);
+    expect(result.checks).toContainEqual(expect.objectContaining({
+      key: 'content_quality', severity: 'ok', message: '事实风险已逐项人工复核',
+    }));
+  });
+
   it('blocks publish when article content is empty', async () => {
     const result = await runWechatPublishPreflight(makeDeps({ content: '' }));
 

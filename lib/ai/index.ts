@@ -14,6 +14,12 @@ export function invalidateAiConfigCache(): void {
   if (cached instanceof ClaudeProvider) cached.invalidateConfigCache();
 }
 
-export type { AiProvider } from './provider';
-export { AiProviderError } from './provider';
+export type { AiProvider, AiErrorCode } from './provider';
+export {
+  AiProviderError,
+  isRateLimitError,
+  isRateLimitMessage,
+  extractRetryAfterMs,
+} from './provider';
 export { MockProvider } from './mock';
+export { RateLimiter, getSharedRateLimiter, setSharedRateLimiterForTests } from './rateLimit';

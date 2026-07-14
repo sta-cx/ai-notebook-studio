@@ -1,18 +1,34 @@
 import { NewsCollector, type NewsCandidate } from './newsCollector';
 import { ImageExtractor, type ImageResult } from './imageExtractor';
-import { DeepResearchAgent } from './deepResearch';
-import { humanizeChineseMarkdown } from './humanizer';
+import { DeepResearchAgent, type ResearchedNews } from './deepResearch';
+import { applyRuleBasedHumanizer, humanizeChineseMarkdown } from './humanizer';
 import { AiProvider } from '../ai';
 import { listRecentDailyReportContents } from '../db/articles';
 import { jaccardSimilarity } from '../utils/dedupe';
+import { repairDailyReportStructure } from '../publish/dailyReportRepair';
+import {
+  countSourceImagesInMarkdown,
+  restoreDailyReportSourceImages,
+} from '../articles/sourceImages';
+import type { EvidencePack } from './evidence';
 
 export interface DailyReportResult {
   title: string;
   content: string;
+  /** 本次写作实际使用的原文证据，仅在生成链路内传递。 */
+  evidence?: EvidencePack;
   metadata: {
     sourceDate: string;
     newsCount: number;
     sources: string[];
+    structureRepaired?: boolean;
+    imageStats?: {
+      sourceAttempted: number;
+      sourceCollected: number;
+      sourceInserted: number;
+      coverStatus?: 'generated' | 'skipped_unconfigured' | 'failed';
+      coverMessage?: string;
+    };
   };
 }
 
@@ -36,7 +52,7 @@ export interface DailyReportGenerateOptions {
   onProgress?: (progress: DailyReportProgress) => void;
 }
 
-type ReportNewsItem = NewsCandidate & {
+type ReportNewsItem = ResearchedNews & {
   image?: ImageResult | null;
 };
 
@@ -66,15 +82,7 @@ export class DailyReportAgent {
     const candidates = await this.collector.collect(date);
 
     if (candidates.length === 0) {
-      return {
-        title: `AI 快讯｜${this.formatDate(date)}`,
-        content: '今日暂无重要资讯，请明天再来查看。',
-        metadata: {
-          sourceDate: date,
-          newsCount: 0,
-          sources: [],
-        },
-      };
+      throw new Error(`${date} 未采集到可用资讯，未创建空日报草稿`);
     }
 
     // Phase 1.5: 跨期去重——剔除近 3 期日报已报道过的（URL 命中或标题 Jaccard>0.7）
@@ -94,6 +102,9 @@ export class DailyReportAgent {
       total: toVerify.length,
     });
     const verified = await this.deepResearch.verify(toVerify);
+    if (verified.length === 0) {
+      throw new Error(`${date} 没有通过深度验证的资讯，未创建空日报草稿`);
+    }
 
     // Phase 2.5: 配图提取（失败降级为无配图，不阻断生成）
     this.emitProgress(options, {
@@ -109,22 +120,67 @@ export class DailyReportAgent {
       message: `正在生成日报正文（${verified.length} 条新闻）`,
       total: verified.length,
     });
-    const content = await this.generateContent(verifiedWithImages, date);
+    const generated = await this.generateContent(verifiedWithImages, date);
+    const generatedRepair = repairDailyReportStructure(generated, date);
+    const seenSourceImageUrls = new Set<string>();
+    const sourceImages = verifiedWithImages.flatMap((item) => {
+      if (!item.image || seenSourceImageUrls.has(item.image.url)) return [];
+      seenSourceImageUrls.add(item.image.url);
+      return [{
+        url: item.image.url,
+        alt: item.image.description,
+        sourceUrl: item.url,
+        title: item.title,
+      }];
+    });
+    const structured = restoreDailyReportSourceImages(
+      generatedRepair.content,
+      sourceImages,
+    ).content;
 
     // Phase 4: 内容优化（独立 Humanizer pass；失败时使用原文降级）
     this.emitProgress(options, {
       step: 'optimizing',
       message: '正在润色文案，降低 AI 腔',
     });
-    const optimized = await humanizeChineseMarkdown(content, this.aiProvider);
+    const optimizedCandidate = await humanizeChineseMarkdown(structured, this.aiProvider);
+    const humanizerAccepted = preservesProtectedMarkdown(structured, optimizedCandidate);
+    const optimized = humanizerAccepted
+      ? optimizedCandidate
+      : applyRuleBasedHumanizer(structured);
+    this.emitProgress(options, {
+      step: 'optimizing',
+      message: '正在校验并自动修复日报格式',
+    });
+    const repaired = repairDailyReportStructure(optimized, date);
+    const finalContent = restoreDailyReportSourceImages(repaired.content, sourceImages).content;
 
     return {
       title: `AI 快讯｜${this.formatDate(date)}`,
-      content: optimized,
+      content: finalContent,
+      evidence: {
+        status: 'ready',
+        warnings: [],
+        sources: verifiedWithImages.map((item, index) => ({
+          id: `E${index + 1}`,
+          title: item.title,
+          publisher: item.source,
+          url: item.url,
+          content: item.originalContent,
+          fetchStatus: 'fetched' as const,
+          fetchedAt: new Date().toISOString(),
+        })),
+      },
       metadata: {
         sourceDate: date,
         newsCount: verified.length,
         sources: [...new Set(verified.map(v => v.source))],
+        structureRepaired: generatedRepair.changed || repaired.changed || !humanizerAccepted,
+        imageStats: {
+          sourceAttempted: Math.min(verified.length, 6),
+          sourceCollected: sourceImages.length,
+          sourceInserted: countSourceImagesInMarkdown(finalContent, sourceImages),
+        },
       },
     };
   }
@@ -133,10 +189,19 @@ export class DailyReportAgent {
     const dot = this.formatDate(date);
     const newsList = items
       .map((item, i) => {
+        const evidenceId = `E${i + 1}`;
         const imageLine = item.image
           ? `\n   配图：![${item.image.description}](${item.image.url})`
           : '';
-        return `${i + 1}. ${item.title}\n   来源名：${item.source}\n   链接：${item.url}${imageLine}\n   摘要：${item.summary}`;
+        return `${i + 1}. ${item.title}
+   证据编号：[${evidenceId}]
+   来源名：${item.source}
+   链接：${item.url}${imageLine}
+   摘要（仅用于定位事件，不是补充事实来源）：${item.summary}
+   研究可信度：${item.confidence.toFixed(2)}
+   验证理由：${item.reasoning}
+   原文证据 [${evidenceId}]：
+${item.originalContent.slice(0, 3_000)}`;
       })
       .join('\n\n');
 
@@ -147,6 +212,13 @@ export class DailyReportAgent {
 
 新闻列表：
 ${newsList}
+
+## 事实闭集（最高优先级）
+- 每条新闻的“原文证据 [E编号]”是该条目的唯一事实来源；标题和摘要只用于定位事件
+- 正文、“编辑观察”和“我的看法”中的事实、数字、日期、引语、产品能力、价格、技术细节与因果关系，必须能在对应编号原文中找到
+- 不得把常识、印象或推测补成事实；不得虚构实测、网友反应、机构表态、数据、引语、图片或链接
+- 原文没有披露的信息，明确写“现有资料未披露”或省略；宁可缩短文章，也不得为满足字数补写
+- 研究可信度和验证理由只用于取舍，不能改写成新闻事实
 
 ## 硬性规范（逐条遵守，缺一不可）
 1. 第一行标题必须是：# AI 快讯｜${dot}（用全角｜，日期用点分；不要写成"AI 资讯日报"或任何其他形式）
@@ -162,27 +234,27 @@ ${newsList}
 4. 每条新闻用 ### 三级标题，结构固定：
    - 1-2 段正文（合计 150-200 字，说清事实）
    - 若新闻列表提供"配图"，在第一段正文后插入该 Markdown 图片；未提供则不要编造图片
-   - 引用块 > **网友说**：「短评1」「短评2」「短评3」（加粗，2-3 条）
-   - 引用块 > **我的看法**：你的观点（80-120 字，必须含一个具体判断或数据锚点）
+   - 引用块 > **编辑观察**：概括这条信息的已确认变化，只能使用对应原文证据
+   - 引用块 > **我的看法**：80-120 字，明确区分事实与作者判断；不强制使用原文没有的数据
    - 🔗 [来源名](URL)（必须是 markdown 链接格式；禁止写成"来源：URL"纯文字）
 5. 结尾：:::end[关注「学习AI笔记本」，每天获取 AI 最新资讯 📚]
-6. 总字数 2500-3500 字，精选 5-6 条核心新闻（按重要性取舍，宁缺毋滥）
+6. 目标总字数 2500-3500 字，精选 5-6 条核心新闻；证据不足时字数目标让位于事实准确，宁缺毋滥
 7. 同一事件多个来源 → 合并成一条，在"我的看法"中综合多源信息
 
 ## 去 AI 味（必须遵守）
 - 禁用套话："这步棋走得漂亮""比任何 XX 都更有说服力""越被 XX 越 XX""这才是真正的 XX"
 - 不堆砌形容词、不三段式排比、不滥用破折号
-- "我的看法"必须有具体观点，不要就事论事的空泛点评
+- "编辑观察"和"我的看法"必须有具体内容，不要空泛点评，不得杜撰事实支撑观点
 - 信任读者，直接陈述事实；变化句子长度和节奏
 
 只输出 Markdown 正文，不要任何解释、前后缀或代码块包裹。`;
 
-    const response = await this.aiProvider.generateText({ prompt, maxTokens: 4000 });
+    const response = await this.aiProvider.generateText({ prompt, maxTokens: 6000 });
     return response;
   }
 
   private async attachImages(
-    items: NewsCandidate[],
+    items: ResearchedNews[],
     options: DailyReportGenerateOptions,
   ): Promise<ReportNewsItem[]> {
     const imageLimit = 6;
@@ -193,7 +265,13 @@ ${newsList}
         attached.push(item);
         continue;
       }
-      const image = await this.imageExtractor.extractFromUrl(item.url).catch(() => null);
+      const hintedImage = await this.imageExtractor.validateSourceImage(
+        item.imageUrl,
+        item.imageDescription || item.title,
+        item.url,
+      );
+      const image =
+        hintedImage ?? (await this.imageExtractor.extractValidatedFromUrl(item.url).catch(() => null));
       attached.push({ ...item, image });
       this.emitProgress(options, {
         step: 'extracting-images',
@@ -259,4 +337,28 @@ ${newsList}
       return (url || '').toLowerCase();
     }
   }
+}
+
+function preservesProtectedMarkdown(before: string, after: string): boolean {
+  const collect = (value: string) => {
+    let heading = '';
+    const protectedRefs: string[] = [];
+    for (const line of value.split('\n')) {
+      const headingMatch = line.match(/^###\s+(.+)$/);
+      if (headingMatch) heading = headingMatch[1].trim();
+      for (const match of line.matchAll(
+        /(!?)\[[^\]]*]\(\s*(?:<(https?:\/\/[^>]+)>|(https?:\/\/[^\s)]+))(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)/g,
+      )) {
+        protectedRefs.push(`${match[1] ? 'image' : 'link'}:${match[2] ?? match[3]}:${heading}`);
+      }
+    }
+    return protectedRefs.sort();
+  };
+  const original = collect(before);
+  const rewritten = collect(after);
+  return (
+    original.length === rewritten.length &&
+    original.every((url, index) => url === rewritten[index]) &&
+    (before.match(/^###\s+/gm)?.length ?? 0) === (after.match(/^###\s+/gm)?.length ?? 0)
+  );
 }

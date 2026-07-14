@@ -14,6 +14,7 @@ export interface SettingsView {
     endpoint: string;
     model: string;
     apiKeyMasked: string | null;
+    configured: boolean;
   };
   publish: {
     formatScriptPath: string;
@@ -67,6 +68,7 @@ export function buildSettingsView(
       endpoint: db.gpt_image_endpoint ?? '',
       model: db.gpt_image_model ?? '',
       apiKeyMasked: mask(db.gpt_image_api_key),
+      configured: !!publishDeps.imageApiKey,
     },
     publish: {
       formatScriptPath: publishDeps.formatScriptPath,
@@ -105,7 +107,7 @@ export function parseSettingsUpdate(body: Record<string, unknown>): {
   }
   for (const key of UPDATABLE_IMAGE) {
     const v = body[key];
-    if (typeof v === 'string' && v !== '') updates[key] = v;
+    if (typeof v === 'string' && v.trim() !== '') updates[key] = v.trim();
   }
   for (const key of UPDATABLE_PUBLISH) {
     const v = body[key];

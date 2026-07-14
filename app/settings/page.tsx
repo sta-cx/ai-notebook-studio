@@ -21,7 +21,7 @@ import {
 interface SettingsView {
   ai: { baseUrl: string; model: string; apiKeyMasked: string | null; authMasked: string | null };
   cron: { schedule: string; valid: boolean };
-  image: { endpoint: string; model: string; apiKeyMasked: string | null };
+  image: { endpoint: string; model: string; apiKeyMasked: string | null; configured: boolean };
   publish: { formatScriptPath: string; formatScriptPathSource: ConfigValueSource };
   wechat?: { appId: string; appSecretMasked: string | null; author: string; enabled: boolean };
 }
@@ -123,6 +123,17 @@ export default function SettingsPage() {
       cancelled = true;
     };
   }, [load]);
+
+  useEffect(() => {
+    if (loading || !window.location.hash) return;
+    const targetId = decodeURIComponent(window.location.hash.slice(1));
+    const frame = requestAnimationFrame(() => {
+      const target = document.getElementById(targetId);
+      target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      if (target instanceof HTMLElement) target.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [loading]);
 
   const toggleRss = async (src: RssSourceRow) => {
     const prev = rss;
@@ -317,9 +328,15 @@ export default function SettingsPage() {
     setImgTestDataUrl(null);
     setError(null);
     try {
+      // 测试页面当前表单值（未保存也生效）；key 留空则后端回退已保存/env key
       const r = await apiPost<{ ok: boolean; message: string; dataUrl?: string }>(
         '/api/settings/test-image',
-        imgTestPrompt.trim() ? { prompt: imgTestPrompt.trim() } : {},
+        {
+          ...(imgTestPrompt.trim() ? { prompt: imgTestPrompt.trim() } : {}),
+          ...(imgEndpoint.trim() ? { endpoint: imgEndpoint.trim() } : {}),
+          ...(imgModel.trim() ? { model: imgModel.trim() } : {}),
+          ...(imgApiKey.trim() ? { apiKey: imgApiKey.trim() } : {}),
+        },
       );
       setImgTestResult(r.ok ? `✓ ${r.message}` : `✗ ${r.message}`);
       setImgTestDataUrl(r.dataUrl ?? null);
@@ -506,7 +523,7 @@ export default function SettingsPage() {
                   id="wx-format-script"
                   value={formatScriptPath}
                   onChange={(e) => setFormatScriptPath(e.target.value)}
-                  placeholder="如 /Users/me/.ai-notebook-studio/wechat-format.py"
+                  placeholder="如 ~/.claude/skills/xiaohu-wechat-format/scripts/format.py"
                   className="font-mono"
                 />
                 <p className="text-xs text-muted-foreground">
@@ -555,8 +572,9 @@ export default function SettingsPage() {
             <CardContent className="space-y-3">
               <p className="text-xs text-muted-foreground">
                 发布公众号时自动生成封面用。OpenAI 兼容 images 接口，可在此切换
-                endpoint/key/模型，保存后立即生效无需重启。优先级：此处配置 &gt; .env.local。
-                key 仅显示后 4 位；留空表示不修改。
+                endpoint/key/模型。「测试生图」使用页面当前填写的值（无需先保存）；
+                真正发布仍用已保存配置。优先级：此处已保存配置 &gt; .env.local。
+                key 仅显示后 4 位；留空表示不修改已保存 key。
               </p>
               <div className="space-y-1.5">
                 <Label htmlFor="img-endpoint">Endpoint（images/generations 完整地址）</Label>

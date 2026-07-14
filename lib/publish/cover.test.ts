@@ -48,6 +48,11 @@ const fakePng = Buffer.concat([
   chunk('IDAT', Buffer.from('img')),
   chunk('IEND'),
 ]);
+const fakeWebp = Buffer.concat([
+  Buffer.from('RIFF', 'ascii'),
+  Buffer.alloc(4),
+  Buffer.from('WEBP', 'ascii'),
+]);
 
 const testConfig = {
   imageEndpoint: 'https://gw.test/v1/images/generations',
@@ -154,5 +159,20 @@ describe('generateCoverDataUrl', () => {
       vi.fn(async () => new Response(JSON.stringify({ data: [{}] }), { status: 200 })),
     );
     await expect(generateCoverDataUrl('x', { config: testConfig })).rejects.toThrow(/b64_json/);
+  });
+
+  it('拒绝发布预检不接受的 WebP，避免生成成功后仍被判定为缺少封面', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(JSON.stringify({ data: [{ b64_json: fakeWebp.toString('base64') }] }), {
+          status: 200,
+        }),
+      ),
+    );
+
+    await expect(generateCoverDataUrl('x', { config: testConfig })).rejects.toThrow(
+      /image\/webp.*不支持微信公众号封面/,
+    );
   });
 });

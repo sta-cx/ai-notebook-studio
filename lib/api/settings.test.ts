@@ -59,12 +59,20 @@ describe('buildSettingsView', () => {
     expect(v.image.endpoint).toBe('https://gw.example/v1/images/generations');
     expect(v.image.model).toBe('gpt-image-2');
     expect(v.image.apiKeyMasked).toBe('····9999');
+    expect(v.image.configured).toBe(true);
   });
 
   it('image 配置缺省 → 空串/null（表示走 env/内置默认）', () => {
-    const v = buildSettingsView({});
+    const v = buildSettingsView({}, {});
     expect(v.image.endpoint).toBe('');
     expect(v.image.model).toBe('');
+    expect(v.image.apiKeyMasked).toBeNull();
+    expect(v.image.configured).toBe(false);
+  });
+
+  it('image configured 能识别环境变量中的 key', () => {
+    const v = buildSettingsView({}, { GPT_IMAGE_API_KEY: 'env-image-key' });
+    expect(v.image.configured).toBe(true);
     expect(v.image.apiKeyMasked).toBeNull();
   });
 
@@ -123,6 +131,18 @@ describe('parseSettingsUpdate', () => {
       gpt_image_endpoint: 'https://new-gw/v1',
       gpt_image_api_key: 'sk-new',
       gpt_image_model: 'gpt-image-3',
+    });
+  });
+
+  it('trims image config and ignores whitespace-only values', () => {
+    const r = parseSettingsUpdate({
+      gpt_image_endpoint: ' https://new-gw/v1/images/generations ',
+      gpt_image_api_key: '   ',
+      gpt_image_model: ' image-model ',
+    });
+    expect(r.updates).toEqual({
+      gpt_image_endpoint: 'https://new-gw/v1/images/generations',
+      gpt_image_model: 'image-model',
     });
   });
 

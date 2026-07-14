@@ -46,6 +46,8 @@ docker exec -i "$PG" psql -U postgres -d "$DB" < scripts/migrate-article-type.sq
 docker exec -i "$PG" psql -U postgres -d "$DB" < scripts/migrate-wechat-publish.sql
 docker exec -i "$PG" psql -U postgres -d "$DB" < scripts/migrate-publish-history-v2.sql
 docker exec -i "$PG" psql -U postgres -d "$DB" < scripts/migrate-daily-report-run.sql
+docker exec -i "$PG" psql -U postgres -d "$DB" < scripts/migrate-topic-image.sql
+docker exec -i "$PG" psql -U postgres -d "$DB" < scripts/migrate-article-quality-review.sql
 
 # cron 默认计划幂等补入（独立于 seed.sql，确保已有栏目的库也有默认值）
 docker exec -i "$PG" psql -U postgres -d "$DB" -c \

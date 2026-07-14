@@ -3,6 +3,15 @@ import type { AiProvider } from '@/lib/ai';
 import { loadPrompt, fillTemplate } from '@/lib/prompts';
 import { withRetry } from './retry';
 import { extractJson, asStr } from './parse';
+import {
+  buildEvidencePack,
+  formatEvidencePack,
+  type EvidencePack,
+} from './evidence';
+import {
+  repairDailyReportStructure,
+  resolveDailyReportDateLabel,
+} from '../publish/dailyReportRepair';
 
 export interface ParsedArticle {
   title: string;
@@ -16,6 +25,8 @@ export interface GenerateInput {
   topic: TopicRow;
   column: ColumnRow;
   type: string;
+  /** 调用方可复用已有研究结果；缺省时根据 topic URL 自动构建。 */
+  evidence?: EvidencePack;
 }
 
 /**
@@ -55,13 +66,18 @@ export async function generateArticle(
   provider: AiProvider,
 ): Promise<ParsedArticle> {
   const { topic, column, type } = input;
+  const evidence = input.evidence ?? (await buildEvidencePack(topic));
+  const evidenceText = formatEvidencePack(evidence);
   const templateName = type === '日报' ? 'daily-report' : 'column-writer';
   const tpl = loadPrompt(templateName);
 
   const prompt = fillTemplate(tpl, {
     title: topic.title,
     summary: topic.summary ?? '',
-    raw_content: topic.raw_content ?? '',
+    raw_content: evidenceText,
+    evidence_status: evidence.status,
+    evidence_warnings: evidence.warnings.join('；') || '无',
+    evidence_sources: evidenceText,
     column_name: column.name,
     audience: column.audience ?? '',
     type,
@@ -74,10 +90,29 @@ export async function generateArticle(
         summary: topic.summary ?? '',
         source: topic.source ?? '',
         url: topic.url ?? '',
+        evidenceStatus: evidence.status,
+        evidence: evidence.sources.map((source) => ({
+          id: source.id,
+          publisher: source.publisher,
+          url: source.url,
+          content: source.content,
+          fetchStatus: source.fetchStatus,
+        })),
       },
     ]),
   });
 
   const raw = await withRetry(() => provider.generateText({ prompt }), 2);
-  return parseArticle(raw, topic.title);
+  const parsed = parseArticle(raw, topic.title);
+  if (type !== '日报') return parsed;
+
+  const repaired = repairDailyReportStructure(
+    parsed.content,
+    resolveDailyReportDateLabel(topic.publish_time, topic.created_at),
+  );
+  return {
+    ...parsed,
+    title: `AI 快讯｜${repaired.dateLabel}`,
+    content: repaired.content,
+  };
 }

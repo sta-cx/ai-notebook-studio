@@ -4,10 +4,16 @@ import { useCallback, useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import type { ArticleRow } from '@/lib/db/types';
 import { apiGet, apiPatch, ApiClientError } from '@/lib/client/api';
-import { ArticleEditor, type ArticlePatchValues } from '@/components/article-editor';
+import {
+  ArticleEditor,
+  type ArticleEditorFocusRequest,
+  type ArticlePatchValues,
+} from '@/components/article-editor';
 import { WechatPublishControl } from '@/components/wechat-publish-control';
 import { VariantPanel } from '@/components/variant-panel';
 import { Button } from '@/components/ui/button';
+import { ArticleImagePanel } from '@/components/article-image-panel';
+import { ArticleQualityPanel } from '@/components/article-quality-panel';
 
 export default function ArticleDetailPage() {
   const params = useParams<{ id: string }>();
@@ -18,6 +24,10 @@ export default function ArticleDetailPage() {
   const [saving, setSaving] = useState(false);
   const [editorDirty, setEditorDirty] = useState(false);
   const [publishBusy, setPublishBusy] = useState(false);
+  const [imageBusy, setImageBusy] = useState(false);
+  const [qualityBusy, setQualityBusy] = useState(false);
+  const [qualityRefreshKey, setQualityRefreshKey] = useState(0);
+  const [editorFocusRequest, setEditorFocusRequest] = useState<ArticleEditorFocusRequest | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -94,14 +104,55 @@ export default function ArticleDetailPage() {
             onSave={onSave}
             onExport={onExport}
             onDirtyChange={setEditorDirty}
-            disabled={publishBusy}
+            disabled={publishBusy || imageBusy || qualityBusy}
+            focusRequest={editorFocusRequest}
+          />
+          <ArticleImagePanel
+            article={article}
+            dirty={editorDirty}
+            disabled={publishBusy || qualityBusy}
+            onBusyChange={setImageBusy}
+            onGenerated={(updated) => {
+              setArticle(updated);
+              setEditorDirty(false);
+            }}
+          />
+          <ArticleQualityPanel
+            articleId={article.id}
+            articleUpdatedAt={article.updated_at}
+            articleVersion={article.version}
+            dirty={editorDirty}
+            disabled={publishBusy || imageBusy}
+            onBusyChange={setQualityBusy}
+            onReviewUpdated={() => setQualityRefreshKey((current) => current + 1)}
           />
           <WechatPublishControl
             articleId={article.id}
             articleUpdatedAt={article.updated_at}
+            articleVersion={article.version}
+            preflightRefreshKey={qualityRefreshKey}
             dirty={editorDirty}
+            disabled={imageBusy || qualityBusy}
             onPublished={() => load({ showLoading: false })}
+            onArticleRepaired={(updated) => {
+              setArticle(updated);
+              setEditorDirty(false);
+            }}
             onBusyChange={setPublishBusy}
+            onEditArticle={(checkKey) => {
+              setEditorFocusRequest((current) => ({
+                id: (current?.id ?? 0) + 1,
+                field:
+                  checkKey === 'daily_report' || article.title.trim()
+                    ? 'content'
+                    : 'title',
+              }));
+            }}
+            onReviewContent={() => {
+              const panel = document.getElementById('article-quality-review');
+              panel?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              panel?.focus({ preventScroll: true });
+            }}
           />
           <VariantPanel articleId={article.id} />
         </div>
