@@ -112,6 +112,8 @@ npm run dev
 | `ANTHROPIC_BASE_URL` | 文本生成 | 兼容网关地址 |
 | `ANTHROPIC_AUTH_TOKEN` | 文本生成 | 与 `ANTHROPIC_BASE_URL` 搭配使用的 Bearer Token |
 | `AI_MODEL` | 文本生成 | 用于生成与改写的模型 ID |
+| `AI_MAX_CONCURRENT` | 文本生成 | 可选，AI 调用客户端并发上限，默认 1 |
+| `AI_MIN_INTERVAL_MS` | 文本生成 | 可选，两次 AI 调用最小间隔毫秒数，默认 1200 |
 | `AIHOT_API_BASE` | 热点采集 | AIhot 数据源基地址 |
 | `CRON_SCHEDULE` | 后台采集 | 应用内定时采集使用的 cron 表达式 |
 | `GPT_IMAGE_API_KEY` | 封面生成 | OpenAI 兼容图片接口的可选 API Key |
