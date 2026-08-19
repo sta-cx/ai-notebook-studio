@@ -11,7 +11,7 @@
 
 import { loadPublishDepsConfig, type PublishDepsConfig } from './config';
 import { stripC2pa } from './png';
-import { detectImageMime, readResponseBytes, safeFetch } from '@/lib/net/safeFetch';
+import { detectImageMime, normalizeImageMime, readResponseBytes, safeFetch } from '@/lib/net/safeFetch';
 
 const MAX_GENERATED_IMAGE_BYTES = 10 * 1024 * 1024;
 const WECHAT_COVER_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif']);
@@ -118,7 +118,7 @@ export async function generateCoverDataUrl(
     if (!imgResp.ok) {
       throw new Error(`封面生成失败: 下载生成图 HTTP ${imgResp.status}（${item.url.slice(0, 150)}）`);
     }
-    const declaredMime = imgResp.headers.get('content-type')?.split(';')[0].toLowerCase();
+    const declaredMime = normalizeImageMime(imgResp.headers.get('content-type'));
     if (declaredMime && !declaredMime.startsWith('image/')) {
       throw new Error(`封面生成失败: 下载结果不是图片（${declaredMime}）`);
     }

@@ -7,6 +7,7 @@ import {
   completeDailyReportRun,
   createDailyReportRun,
   failDailyReportRun,
+  tryAcquireDailyReportLock,
   updateDailyReportRunProgress,
 } from '@/lib/db/dailyReportRuns';
 import { runArticleQualityReview } from '@/lib/quality/reviewService';
@@ -96,9 +97,11 @@ export async function POST(req: Request): Promise<Response> {
             reviewArticle: async (articleId, result) => {
               await runArticleQualityReview(articleId, aiProvider, { evidence: result.evidence });
             },
+            acquireLock: tryAcquireDailyReportLock,
             onEvent: send,
           });
         } catch (error) {
+          // DailyReportInProgressError 等失败已通过 onEvent 的 fail 事件下发给客户端。
           console.error('生成 AI 日报失败:', error);
         } finally {
           close();

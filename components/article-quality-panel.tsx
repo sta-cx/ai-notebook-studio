@@ -10,8 +10,12 @@ import {
   RefreshCw,
   RotateCcw,
   ShieldAlert,
+  Trash2,
+  Wrench,
 } from 'lucide-react';
-import { apiGet, apiPost, ApiClientError } from '@/lib/client/api';
+import { apiGet, apiPatch, apiPost, ApiClientError } from '@/lib/client/api';
+import type { ArticleRow } from '@/lib/db/types';
+import type { FactFixMode, FactFixSuggestion } from '@/lib/agents/factFixer';
 import type {
   QualityFinding as ArticleQualityFinding,
   QualityReviewSnapshot as ArticleQualitySnapshot,
@@ -42,7 +46,16 @@ export interface ArticleQualityPanelProps {
   disabled?: boolean;
   onBusyChange?: (busy: boolean) => void;
   onReviewUpdated?: () => void | Promise<void>;
+  /** 应用修正后回传更新过的文章，供父页刷新编辑器与版本。 */
+  onArticleUpdated?: (article: ArticleRow) => void;
+  /** 无法自动定位、需人工修改时触发，跳到正文编辑区。 */
+  onManualEdit?: () => void;
 }
+
+const FIX_MODE_LABEL: Record<FactFixMode, string> = {
+  correct: '按来源修正',
+  drop: '删除此表述',
+};
 
 const STATE_META: Record<
   ArticleQualityState,
@@ -165,6 +178,8 @@ export function ArticleQualityPanel({
   disabled = false,
   onBusyChange,
   onReviewUpdated,
+  onArticleUpdated,
+  onManualEdit,
 }: ArticleQualityPanelProps) {
   const [snapshot, setSnapshot] = useState<ArticleQualitySnapshot | null>(null);
   const [loading, setLoading] = useState(true);
@@ -175,6 +190,13 @@ export function ArticleQualityPanel({
     accepted: boolean;
   } | null>(null);
   const [resolutionNote, setResolutionNote] = useState('');
+  const [fixDialog, setFixDialog] = useState<{
+    finding: ArticleQualityFinding;
+    mode: FactFixMode;
+    loading: boolean;
+    applying: boolean;
+    suggestion: FactFixSuggestion | null;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const mountedRef = useRef(false);
@@ -259,7 +281,9 @@ export function ArticleQualityPanel({
     };
   }, [load, onReviewUpdated, running, snapshot?.state]);
 
-  const operationBusy = running || resolvingId !== null || snapshot?.state === 'running';
+  const fixBusy = fixDialog?.loading === true || fixDialog?.applying === true;
+  const operationBusy =
+    running || resolvingId !== null || fixBusy || snapshot?.state === 'running';
   useEffect(() => {
     onBusyChange?.(operationBusy);
     return () => {
@@ -362,6 +386,58 @@ export function ArticleQualityPanel({
     }
   };
 
+  const openFix = async (finding: ArticleQualityFinding, mode: FactFixMode) => {
+    const currentReview = snapshot?.review;
+    if (!currentReview || operationBusy) return;
+    const operationRevision = revisionRef.current;
+    setFixDialog({ finding, mode, loading: true, applying: false, suggestion: null });
+    setError(null);
+    setNotice(null);
+    try {
+      const suggestion = await apiPost<FactFixSuggestion>(
+        `/api/articles/${articleId}/quality-review/fix`,
+        {
+          reviewId: currentReview.id,
+          findingId: finding.id,
+          mode,
+          expectedContentHash: currentReview.content_hash,
+        },
+      );
+      if (!mountedRef.current || operationRevision !== revisionRef.current) return;
+      setFixDialog((prev) =>
+        prev && prev.finding.id === finding.id ? { ...prev, loading: false, suggestion } : prev,
+      );
+    } catch (e) {
+      if (mountedRef.current && operationRevision === revisionRef.current) {
+        setFixDialog(null);
+        setError(errorMessage(e, '生成修正建议失败'));
+      }
+    }
+  };
+
+  const applyFix = async () => {
+    const dialog = fixDialog;
+    const suggestion = dialog?.suggestion;
+    if (!dialog || !suggestion?.found || suggestion.patchedContent == null || dialog.applying) return;
+    const operationRevision = revisionRef.current;
+    setFixDialog({ ...dialog, applying: true });
+    setError(null);
+    try {
+      const updated = await apiPatch<ArticleRow>(`/api/articles/${articleId}`, {
+        content: suggestion.patchedContent,
+      });
+      if (!mountedRef.current || operationRevision !== revisionRef.current) return;
+      setFixDialog(null);
+      setNotice('已按建议修改正文，请重新运行审校确认');
+      onArticleUpdated?.(updated);
+    } catch (e) {
+      if (mountedRef.current && operationRevision === revisionRef.current) {
+        setError(errorMessage(e, '应用修正失败'));
+        setFixDialog((prev) => (prev ? { ...prev, applying: false } : prev));
+      }
+    }
+  };
+
   const review = snapshot?.review;
   const resolvingCurrent =
     resolutionDialog != null && resolvingId === resolutionDialog.finding.id;
@@ -458,9 +534,10 @@ export function ArticleQualityPanel({
                   sources={sources}
                   resolution={resolution}
                   accepted={accepted}
-                  disabled={!resolutionAllowed || resolvingId !== null}
+                  disabled={!resolutionAllowed || operationBusy}
                   resolving={resolvingId === finding.id}
                   onResolve={() => openResolution(finding, !accepted)}
+                  onFix={(mode) => void openFix(finding, mode)}
                 />
               );
             })}
@@ -540,6 +617,90 @@ export function ArticleQualityPanel({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <Dialog
+        open={fixDialog !== null}
+        onOpenChange={(open) => {
+          if (!open && !fixBusy) setFixDialog(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>
+              {fixDialog ? FIX_MODE_LABEL[fixDialog.mode] : '修正'}
+            </DialogTitle>
+            <DialogDescription className="break-words">
+              {fixDialog?.finding.claim}
+            </DialogDescription>
+          </DialogHeader>
+          {fixDialog?.loading ? (
+            <p className="inline-flex items-center gap-2 py-4 text-sm text-muted-foreground">
+              <LoaderCircle className="h-4 w-4 animate-spin" />
+              正在生成修正建议
+            </p>
+          ) : fixDialog?.suggestion?.found ? (
+            <div className="space-y-3 text-sm">
+              <div className="space-y-1">
+                <p className="text-xs font-medium text-muted-foreground">原文</p>
+                <p className="break-words rounded-md border border-destructive/30 bg-destructive/[0.04] px-3 py-2 line-through decoration-destructive/50">
+                  {fixDialog.suggestion.originalText}
+                </p>
+              </div>
+              <div className="space-y-1">
+                <p className="text-xs font-medium text-muted-foreground">
+                  {fixDialog.suggestion.revisedText.trim() ? '改为' : '删除后'}
+                </p>
+                <p className="break-words rounded-md border border-emerald-500/30 bg-emerald-500/[0.06] px-3 py-2">
+                  {fixDialog.suggestion.revisedText.trim() || '（整段删除）'}
+                </p>
+              </div>
+              <p className="text-xs text-muted-foreground">{fixDialog.suggestion.explanation}</p>
+            </div>
+          ) : fixDialog?.suggestion ? (
+            <div className="space-y-2 text-sm">
+              <p className="inline-flex items-center gap-2 text-amber-700 dark:text-amber-400">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                无法在正文中自动定位这处表述，请手动修改。
+              </p>
+              {fixDialog.suggestion.revisedText.trim() ? (
+                <div className="space-y-1">
+                  <p className="text-xs font-medium text-muted-foreground">建议改为</p>
+                  <p className="break-words rounded-md border px-3 py-2">
+                    {fixDialog.suggestion.revisedText}
+                  </p>
+                </div>
+              ) : null}
+              <p className="text-xs text-muted-foreground">{fixDialog.suggestion.explanation}</p>
+            </div>
+          ) : null}
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setFixDialog(null)}
+              disabled={fixBusy}
+            >
+              取消
+            </Button>
+            {fixDialog?.suggestion?.found ? (
+              <Button type="button" onClick={applyFix} disabled={fixBusy}>
+                {fixDialog.applying ? <LoaderCircle className="animate-spin" /> : null}
+                应用并修改正文
+              </Button>
+            ) : fixDialog?.suggestion ? (
+              <Button
+                type="button"
+                onClick={() => {
+                  setFixDialog(null);
+                  onManualEdit?.();
+                }}
+              >
+                去正文手动修改
+              </Button>
+            ) : null}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </Card>
   );
 }
@@ -552,6 +713,7 @@ function FindingRow({
   disabled,
   resolving,
   onResolve,
+  onFix,
 }: {
   finding: ArticleQualityFinding;
   sources: { id: string; source?: ArticleQualitySource }[];
@@ -560,8 +722,12 @@ function FindingRow({
   disabled: boolean;
   resolving: boolean;
   onResolve: () => void;
+  onFix: (mode: FactFixMode) => void;
 }) {
   const blocking = finding.severity === 'blocking';
+  // contradicted 有正确值可依来源改；unsupported/uncertain 通常应删除或软化。
+  const canCorrect = finding.status === 'contradicted' || finding.status === 'supported';
+  const showFix = blocking && !accepted;
   return (
     <div
       className={`min-w-0 rounded-md border px-3 py-3 ${
@@ -583,22 +749,50 @@ function FindingRow({
           <p className="break-words text-sm text-muted-foreground">{finding.explanation}</p>
         </div>
         {blocking ? (
-          <Button
-            type="button"
-            variant={accepted ? 'outline' : 'destructive'}
-            size="sm"
-            onClick={onResolve}
-            disabled={disabled}
-          >
-            {resolving ? (
-              <LoaderCircle className="animate-spin" />
-            ) : accepted ? (
-              <RotateCcw />
-            ) : (
-              <ShieldAlert />
-            )}
-            {accepted ? '重新打开' : '接受风险'}
-          </Button>
+          <div className="flex flex-wrap gap-2 sm:shrink-0 sm:flex-col sm:items-end">
+            {showFix ? (
+              <div className="flex flex-wrap gap-2">
+                {canCorrect ? (
+                  <Button
+                    type="button"
+                    variant="default"
+                    size="sm"
+                    onClick={() => onFix('correct')}
+                    disabled={disabled}
+                  >
+                    <Wrench />
+                    {FIX_MODE_LABEL.correct}
+                  </Button>
+                ) : null}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => onFix('drop')}
+                  disabled={disabled}
+                >
+                  <Trash2 />
+                  {FIX_MODE_LABEL.drop}
+                </Button>
+              </div>
+            ) : null}
+            <Button
+              type="button"
+              variant={accepted ? 'outline' : 'ghost'}
+              size="sm"
+              onClick={onResolve}
+              disabled={disabled}
+            >
+              {resolving ? (
+                <LoaderCircle className="animate-spin" />
+              ) : accepted ? (
+                <RotateCcw />
+              ) : (
+                <ShieldAlert />
+              )}
+              {accepted ? '重新打开' : '接受风险'}
+            </Button>
+          </div>
         ) : null}
       </div>
 

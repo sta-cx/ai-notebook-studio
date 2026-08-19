@@ -222,7 +222,7 @@ export default function SettingsPage() {
     try {
       const updated = await apiPut<SettingsView>('/api/settings', { cron_schedule: cronSchedule });
       setView(updated);
-      setNotice('cron 计划已保存。需重启 cron 进程生效：npm run cron');
+      setNotice('cron 计划已保存并生效。');
     } catch (e) {
       setError(e instanceof ApiClientError ? e.message : '保存失败');
     } finally {
@@ -452,8 +452,8 @@ export default function SettingsPage() {
               <CardTitle>采集定时</CardTitle>
             </CardHeader>
             <CardContent className="space-y-3">
-              <p className="rounded-md border border-amber-400/40 bg-amber-400/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
-                ⚠ 修改后需重启 cron 进程生效：<code className="font-mono">npm run cron</code>
+              <p className="text-xs text-muted-foreground">
+                随应用自动运行，保存后立即生效。
               </p>
               <div className="space-y-1.5">
                 <Label htmlFor="cron">cron 表达式{view && !view.cron.valid && view.cron.schedule && (

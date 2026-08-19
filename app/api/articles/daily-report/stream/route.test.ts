@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   failDailyReportRun: vi.fn(),
   getProvider: vi.fn(),
   runDailyReportJob: vi.fn(),
+  tryAcquireDailyReportLock: vi.fn(),
   updateDailyReportRunProgress: vi.fn(),
 }));
 
@@ -22,6 +23,12 @@ vi.mock('@/lib/agents/dailyReport', () => ({
 
 vi.mock('@/lib/agents/dailyReportJob', () => ({
   runDailyReportJob: mocks.runDailyReportJob,
+  DailyReportInProgressError: class DailyReportInProgressError extends Error {
+    constructor(message = '该日期的日报正在生成中，请稍候') {
+      super(message);
+      this.name = 'DailyReportInProgressError';
+    }
+  },
 }));
 
 vi.mock('@/lib/ai', () => ({
@@ -36,6 +43,7 @@ vi.mock('@/lib/db/dailyReportRuns', () => ({
   completeDailyReportRun: mocks.completeDailyReportRun,
   createDailyReportRun: mocks.createDailyReportRun,
   failDailyReportRun: mocks.failDailyReportRun,
+  tryAcquireDailyReportLock: mocks.tryAcquireDailyReportLock,
   updateDailyReportRunProgress: mocks.updateDailyReportRunProgress,
 }));
 

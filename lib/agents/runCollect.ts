@@ -63,11 +63,20 @@ export async function runCollect(
     return await runCollectUnlocked(options);
   } finally {
     if (locked) {
-      await client
-        .query('SELECT pg_advisory_unlock($1, $2)', [COLLECT_LOCK_NAMESPACE, COLLECT_LOCK_KEY])
-        .catch((error) => console.warn('[runCollect] 释放采集锁失败：', error));
+      // 解锁失败时把连接当作损坏丢弃：否则仍持会话锁的连接被放回池，会让后续采集误判「已在运行」而静默跳过。
+      try {
+        await client.query('SELECT pg_advisory_unlock($1, $2)', [
+          COLLECT_LOCK_NAMESPACE,
+          COLLECT_LOCK_KEY,
+        ]);
+        client.release();
+      } catch (error) {
+        console.warn('[runCollect] 释放采集锁失败，丢弃连接：', error);
+        client.release(error as Error);
+      }
+    } else {
+      client.release();
     }
-    client.release();
   }
 }
 

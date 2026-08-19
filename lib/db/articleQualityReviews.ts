@@ -144,6 +144,24 @@ export async function failArticleQualityReview(
   return rows[0] ? mapReviewRow(rows[0]) : null;
 }
 
+/**
+ * 在 SQL 侧判断某条审校是否已超过给定毫秒数（以 created_at 计）。
+ * 必须在 DB 端比较：created_at 是 TIMESTAMP（无时区），node-pg 会按 Node 进程本地时区解析，
+ * 与 Date.now()（UTC）相减会引入时区偏移，导致刚启动的审校被误判为超时。
+ */
+export async function isArticleQualityReviewStale(
+  reviewId: number,
+  timeoutMs: number,
+): Promise<boolean> {
+  const rows = await query<{ stale: boolean }>(
+    `SELECT (created_at < CURRENT_TIMESTAMP - ($2::bigint * INTERVAL '1 millisecond')) AS stale
+     FROM article_quality_review
+     WHERE id = $1`,
+    [reviewId, Math.max(0, Math.floor(timeoutMs))],
+  );
+  return rows[0]?.stale === true;
+}
+
 export async function getLatestArticleQualityReview(
   articleId: number,
 ): Promise<ArticleQualityReviewRow | null> {

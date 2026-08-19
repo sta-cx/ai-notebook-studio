@@ -1,13 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { DailyReportAgent } from '@/lib/agents/dailyReport';
 import { isValidDailyReportDate, resolveDailyReportDate } from '@/lib/agents/dailyReportDate';
-import { runDailyReportJob } from '@/lib/agents/dailyReportJob';
+import { runDailyReportJob, DailyReportInProgressError } from '@/lib/agents/dailyReportJob';
 import { getProvider, AiProviderError } from '@/lib/ai';
 import { saveDailyReportWithImages } from '@/lib/articles/generatedImages';
 import {
   completeDailyReportRun,
   createDailyReportRun,
   failDailyReportRun,
+  tryAcquireDailyReportLock,
   updateDailyReportRunProgress,
 } from '@/lib/db/dailyReportRuns';
 import { runArticleQualityReview } from '@/lib/quality/reviewService';
@@ -79,6 +80,7 @@ export async function POST(req: NextRequest) {
       reviewArticle: async (articleId, result) => {
         await runArticleQualityReview(articleId, aiProvider, { evidence: result.evidence });
       },
+      acquireLock: tryAcquireDailyReportLock,
     });
 
     return NextResponse.json(
@@ -90,6 +92,13 @@ export async function POST(req: NextRequest) {
   } catch (error: unknown) {
     console.error('生成 AI 日报失败:', error);
     const message = error instanceof Error ? error.message : '生成失败';
+
+    if (error instanceof DailyReportInProgressError) {
+      return NextResponse.json(
+        { error: { code: 'CONFLICT', message } },
+        { status: 409 },
+      );
+    }
 
     if (error instanceof AiProviderError) {
       return NextResponse.json(

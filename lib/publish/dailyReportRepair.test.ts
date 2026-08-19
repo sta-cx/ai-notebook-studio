@@ -64,6 +64,33 @@ describe('repairDailyReportStructure', () => {
     expect(result.content).toContain('🔗 [来源](https://example.com/news)');
   });
 
+  it('替换无 caption 的畸形 :::end 而非原样带入导致抛错', () => {
+    const input = [
+      '### 一条新闻',
+      '正文事实。',
+      ':::end', // 无 caption，不满足 checklist 的 :::end[...] 严格校验
+    ].join('\n');
+
+    const result = repairDailyReportStructure(input, '2026-07-12');
+
+    expect(checkDailyReport(result.content).passed).toBe(true);
+    expect(result.content).toContain(':::end[');
+    expect(result.content).toContain('正文事实。');
+  });
+
+  it('替换带尾随文本的畸形 :::end', () => {
+    const input = [
+      '### 一条新闻',
+      '正文事实。',
+      ':::end[关注] 多余的尾巴文本', // caption 后有尾随内容，严格校验不通过
+    ].join('\n');
+
+    const result = repairDailyReportStructure(input, '2026-07-12');
+
+    expect(checkDailyReport(result.content).passed).toBe(true);
+    expect(result.content).toContain('正文事实。');
+  });
+
   it('合规内容保持不变', () => {
     const valid = [
       '# AI 快讯｜2026.07.10',

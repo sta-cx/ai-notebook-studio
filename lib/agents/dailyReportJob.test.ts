@@ -401,4 +401,71 @@ describe('runDailyReportJob', () => {
     expect(onEvent).toHaveBeenCalled();
     expect(warn).toHaveBeenCalledWith('[dailyReportJob] event sink failed', expect.any(Error));
   });
+
+  it('拿不到锁时抛 DailyReportInProgressError 且不创建 run', async () => {
+    const createRun = vi.fn();
+    const acquireLock = vi.fn().mockResolvedValue(null); // 已有任务在跑
+    const onEvent = vi.fn();
+
+    await expect(
+      runDailyReportJob('2099-01-02', {
+        createRun,
+        updateRunProgress: vi.fn(),
+        completeRun: vi.fn(),
+        failRun: vi.fn(),
+        generate: vi.fn(),
+        saveDailyReport: vi.fn(),
+        acquireLock,
+        onEvent,
+      }),
+    ).rejects.toMatchObject({ name: 'DailyReportInProgressError' });
+
+    expect(acquireLock).toHaveBeenCalledWith('2099-01-02');
+    expect(createRun).not.toHaveBeenCalled();
+    expect(onEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'fail', data: expect.objectContaining({ code: 'CONFLICT' }) }),
+    );
+  });
+
+  it('拿到锁则正常执行并在结束后释放锁', async () => {
+    const release = vi.fn().mockResolvedValue(undefined);
+    const acquireLock = vi.fn().mockResolvedValue(release);
+    const result: DailyReportResult = {
+      title: 'AI 快讯｜2099.01.02',
+      content: VALID_CONTENT,
+      metadata: { sourceDate: '2099-01-02', newsCount: 1, sources: ['aihot'] },
+    };
+
+    await runDailyReportJob('2099-01-02', {
+      createRun: vi.fn().mockResolvedValue(runRow(50)),
+      updateRunProgress: vi.fn().mockResolvedValue(runRow(50)),
+      completeRun: vi.fn().mockResolvedValue({ ...runRow(50), status: 'completed' }),
+      failRun: vi.fn(),
+      generate: vi.fn().mockResolvedValue(result),
+      saveDailyReport: vi.fn().mockResolvedValue(88),
+      acquireLock,
+    });
+
+    expect(acquireLock).toHaveBeenCalledOnce();
+    expect(release).toHaveBeenCalledOnce();
+  });
+
+  it('生成失败也释放锁', async () => {
+    const release = vi.fn().mockResolvedValue(undefined);
+    const acquireLock = vi.fn().mockResolvedValue(release);
+
+    await expect(
+      runDailyReportJob('2099-01-02', {
+        createRun: vi.fn().mockResolvedValue(runRow(51)),
+        updateRunProgress: vi.fn().mockResolvedValue(runRow(51)),
+        completeRun: vi.fn(),
+        failRun: vi.fn().mockResolvedValue({ ...runRow(51), status: 'failed' }),
+        generate: vi.fn().mockRejectedValue(new Error('boom')),
+        saveDailyReport: vi.fn(),
+        acquireLock,
+      }),
+    ).rejects.toThrow('boom');
+
+    expect(release).toHaveBeenCalledOnce();
+  });
 });

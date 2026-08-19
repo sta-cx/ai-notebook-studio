@@ -9,6 +9,7 @@ import {
   failArticleQualityReview,
   getLatestArticleQualityReview,
   getLatestValidArticleQualityReview,
+  isArticleQualityReviewStale,
   listArticleQualityResolutions,
 } from '@/lib/db/articleQualityReviews';
 import type {
@@ -22,6 +23,11 @@ import {
   type EvidenceSource,
 } from '@/lib/agents/evidence';
 import { checkArticleFacts } from '@/lib/agents/factChecker';
+import {
+  suggestFactFix,
+  type FactFixMode,
+  type FactFixSuggestion,
+} from '@/lib/agents/factFixer';
 import { fetchArticleContent } from '@/lib/utils/web-scraper';
 import { articleContentHash } from './hash';
 import {
@@ -141,7 +147,7 @@ export async function getArticleQualitySnapshot(
     latest.prompt_version === QUALITY_REVIEW_PROMPT_VERSION &&
     latest.status === 'running'
   ) {
-    if (Date.now() - Date.parse(latest.created_at) > RUNNING_REVIEW_TIMEOUT_MS) {
+    if (await isArticleQualityReviewStale(latest.id, RUNNING_REVIEW_TIMEOUT_MS)) {
       return toSnapshot('failed', { ...latest, error: '事实审校任务已超时，请重新运行' }, []);
     }
     return toSnapshot('running', latest, []);
@@ -183,6 +189,40 @@ export function deriveQualityReviewState(
     return unresolved ? 'needs_review' : 'approved';
   }
   return review.verdict === 'warning' ? 'warning' : 'passed';
+}
+
+export async function suggestArticleFactFix(input: {
+  article: ArticleRow;
+  reviewId: number;
+  findingId: string;
+  mode: FactFixMode;
+  expectedContentHash: string;
+  provider: AiProvider;
+}): Promise<FactFixSuggestion> {
+  const currentHash = articleContentHash(input.article.title, input.article.content);
+  if (currentHash !== input.expectedContentHash) throw new Error('文章内容已变化，请重新审校');
+  const review = await getLatestValidArticleQualityReview(
+    input.article.id,
+    currentHash,
+    QUALITY_REVIEW_PROMPT_VERSION,
+  );
+  if (!review || review.id !== input.reviewId) throw new Error('审校报告已过期，请重新审校');
+  const finding = (review.findings as QualityFinding[]).find((item) => item.id === input.findingId);
+  if (!finding) throw new Error('审校问题不存在');
+
+  const allSources = review.sources as EvidenceSource[];
+  const sourceIds = new Set(finding.sourceIds);
+  // 优先给这条 finding 引用的来源；correct 尤其依赖它们。无引用则回退全部来源做背景。
+  const scoped = allSources.filter((source) => sourceIds.has(source.id));
+  const sources = scoped.length > 0 ? scoped : allSources;
+
+  return suggestFactFix(
+    { title: input.article.title, content: input.article.content ?? '' },
+    finding,
+    input.mode,
+    sources,
+    input.provider,
+  );
 }
 
 export async function resolveArticleQualityFinding(input: {
@@ -305,7 +345,17 @@ async function withArticleQualityLock<T>(articleId: number, run: () => Promise<T
     if (!locked) throw new QualityReviewInProgressError();
     return await run();
   } finally {
-    if (locked) await client.query('SELECT pg_advisory_unlock($1::bigint)', [key]).catch(() => undefined);
-    client.release();
+    if (locked) {
+      // 解锁失败时丢弃连接，避免仍持锁的连接被复用后让同一文章的后续审校误报「进行中」。
+      try {
+        await client.query('SELECT pg_advisory_unlock($1::bigint)', [key]);
+        client.release();
+      } catch (error) {
+        console.warn('[qualityReview] 释放审校锁失败，丢弃连接：', error);
+        client.release(error as Error);
+      }
+    } else {
+      client.release();
+    }
   }
 }

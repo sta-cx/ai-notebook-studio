@@ -7,6 +7,7 @@ import {
   parseSettingsUpdate,
 } from '@/lib/api/settings';
 import { invalidateAiConfigCache } from '@/lib/ai';
+import { reloadCollectionScheduler } from '@/lib/cron/collectionScheduler';
 
 export function GET() {
   return handleRoute(async () => ok(buildSettingsView(await getAllConfig())));
@@ -25,6 +26,7 @@ export function PUT(req: Request) {
       await upsertMany(updates);
       await deleteMany(removals);
       invalidateAiConfigCache(); // 让新配置立即热生效（不等 TTL）
+      if (updates.cron_schedule) await reloadCollectionScheduler(updates.cron_schedule);
     }
     return ok(buildSettingsView(await getAllConfig()));
   });

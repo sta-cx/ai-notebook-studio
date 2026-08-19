@@ -11,7 +11,7 @@
  */
 
 import { query } from '@/lib/db/client';
-import { detectImageMime, readResponseBytes, safeFetch } from '@/lib/net/safeFetch';
+import { detectImageMime, normalizeImageMime, readResponseBytes, safeFetch } from '@/lib/net/safeFetch';
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
@@ -378,12 +378,13 @@ export class WechatPublisher {
       throw new Error(`下载图片失败: ${url} (${resp.status})`);
     }
 
-    const declaredType = resp.headers.get('content-type')?.split(';')[0].toLowerCase();
+    const declaredType = normalizeImageMime(resp.headers.get('content-type'));
     if (declaredType && !declaredType.startsWith('image/')) {
       throw new Error(`下载图片失败: 响应类型不是图片 (${declaredType})`);
     }
     const buffer = await readResponseBytes(resp, MAX_IMAGE_BYTES);
     const detectedType = detectImageMime(buffer);
+    // 以字节检测为准：声明类型仅在与检测结果冲突时才报错（已先归一 image/jpg 等别名）。
     if (!detectedType) throw new Error('下载图片失败: 图片内容格式无效');
     if (declaredType && declaredType !== detectedType) {
       throw new Error(`下载图片失败: 图片类型不匹配 (${declaredType} != ${detectedType})`);

@@ -35,6 +35,26 @@ export function jaccardSimilarity(a: string, b: string): number {
 }
 
 /**
+ * 抽取标题中的版本/编号 token 并排序后拼接，用作指纹。
+ * 数字串带可选紧邻的单个字母后缀（如 GPT-4o 的「4o」），使 "GPT-4o" 与 "GPT-4"
+ * 指纹不同而不被误合并；纯数字 token（"5"/"16"/"o3" 的「3」）行为不变。
+ */
+function numericFingerprint(s: string): string {
+  const nums = s.toLowerCase().match(/\d+[a-z]?/g);
+  return nums ? [...nums].sort().join(',') : '';
+}
+
+/**
+ * 标题是否近似重复：先比较数字指纹，不同则判为不同选题（避免字符级 Jaccard 把
+ * 「GPT-5」与「GPT-4」、「iPhone 16」与「iPhone 15」、「o3」与「o1」误合并），
+ * 数字一致时再用字符级 Jaccard 超阈值判定。
+ */
+export function titlesNearDuplicate(a: string, b: string, threshold: number): boolean {
+  if (numericFingerprint(a) !== numericFingerprint(b)) return false;
+  return jaccardSimilarity(a, b) > threshold;
+}
+
+/**
  * 新闻去重：基于 URL 完全相同 + 标题相似度
  * @param items 新闻列表
  * @returns 去重后的新闻列表
@@ -49,11 +69,10 @@ export function deduplicateNews<T extends NewsItem>(items: T[]): T[] {
       continue;
     }
 
-    // 2. 标题相似度去重
+    // 2. 标题相似度去重（数字/版本号不同的标题不合并）
     let isDuplicate = false;
     for (const existing of result) {
-      const similarity = jaccardSimilarity(item.title, existing.title);
-      if (similarity > 0.8) {
+      if (titlesNearDuplicate(item.title, existing.title, 0.8)) {
         isDuplicate = true;
         break;
       }

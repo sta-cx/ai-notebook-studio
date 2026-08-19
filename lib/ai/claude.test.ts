@@ -60,7 +60,8 @@ describe('ClaudeProvider', () => {
     });
     await p.generateText({ prompt: 'x' });
     expect(instances[0].apiKey).toBe('k');
-    expect(instances[0].authToken).toBeUndefined();
+    // 显式置 null（而非 undefined），阻止 SDK 从 env 回落读取 ANTHROPIC_AUTH_TOKEN。
+    expect(instances[0].authToken).toBeNull();
   });
 
   it('uses authToken (Bearer) when no apiKey', async () => {
@@ -70,6 +71,7 @@ describe('ClaudeProvider', () => {
     });
     await p.generateText({ prompt: 'x' });
     expect(instances[0].authToken).toBe('t');
+    expect(instances[0].apiKey).toBeNull();
   });
 
   it('reuses client while config fingerprint is unchanged', async () => {

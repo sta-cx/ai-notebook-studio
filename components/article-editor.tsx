@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Eye, PencilLine } from 'lucide-react';
 import type { ArticleRow } from '@/lib/db/types';
 import { Button } from '@/components/ui/button';
@@ -72,6 +72,8 @@ export function ArticleEditor({
     article.content?.trim() ? 'preview' : 'edit',
   );
   const [handledFocusRequestId, setHandledFocusRequestId] = useState<number | null>(null);
+  // 记录副作用已「聚焦」过的请求 id，使 contentMode 切换不会重复抢焦/滚动。
+  const focusedRequestIdRef = useRef<number | null>(null);
 
   if (focusRequest && focusRequest.id !== handledFocusRequestId) {
     setHandledFocusRequestId(focusRequest.id);
@@ -91,12 +93,18 @@ export function ArticleEditor({
 
   useEffect(() => {
     if (!focusRequest) return;
+    // 只处理尚未聚焦过的新请求；已处理过的请求在 contentMode 切换时不再重复触发。
+    if (focusRequest.id === focusedRequestIdRef.current) return;
+    // content 需等切到 edit 模式、#e-content 挂载后才能聚焦；此时先跳过，待 contentMode 变更后再跑。
+    if (focusRequest.field === 'content' && contentMode !== 'edit') return;
     const frame = requestAnimationFrame(() => {
       const target = document.getElementById(
         focusRequest.field === 'title' ? 'e-title' : 'e-content',
       );
-      target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      target?.focus({ preventScroll: true });
+      if (!target) return;
+      focusedRequestIdRef.current = focusRequest.id;
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      target.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);
   }, [contentMode, focusRequest]);

@@ -1,5 +1,6 @@
 import type { NormalizedItem } from './types';
 import { getDailyReportDateRange } from '@/lib/agents/dailyReportDate';
+import { safeFetch } from '@/lib/net/safeFetch';
 
 // /api/public/* 走 nginx UA 黑名单，必须带浏览器 UA，否则 403。
 const UA =
@@ -50,7 +51,7 @@ export async function fetchAihot(
   const base = process.env.AIHOT_API_BASE ?? 'https://aihot.virxact.com';
   const take = opts.take ?? 50;
   const since = new Date(Date.now() - (opts.sinceHours ?? 24) * 3600_000).toISOString();
-  const res = await fetch(
+  const res = await safeFetch(
     `${base}/api/public/items?mode=selected&since=${encodeURIComponent(since)}&take=${take}`,
     { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) },
   );
@@ -75,7 +76,7 @@ export async function fetchAihotForDate(
     url.searchParams.set('take', '100');
     if (cursor) url.searchParams.set('cursor', cursor);
 
-    const res = await fetch(url, {
+    const res = await safeFetch(url, {
       headers: { 'User-Agent': UA },
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });

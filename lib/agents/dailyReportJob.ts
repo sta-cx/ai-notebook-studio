@@ -23,6 +23,14 @@ export interface DailyReportJobComplete {
   metadata: Record<string, unknown>;
 }
 
+/** 同一天日报已在生成中，重复触发时抛出（路由映射为 409）。 */
+export class DailyReportInProgressError extends Error {
+  constructor(message = '该日期的日报正在生成中，请稍候') {
+    super(message);
+    this.name = 'DailyReportInProgressError';
+  }
+}
+
 export interface DailyReportJobDeps {
   createRun: (input: { sourceDate: string; message: string }) => Promise<DailyReportRunRow>;
   updateRunProgress: (id: number, progress: DailyReportProgress) => Promise<DailyReportRunRow | null>;
@@ -41,6 +49,8 @@ export interface DailyReportJobDeps {
   saveDailyReport: (result: DailyReportResult) => Promise<number>;
   /** 草稿保存后的质量审校；失败不删除草稿，也不把日报任务改为失败。 */
   reviewArticle?: (articleId: number, result: DailyReportResult) => Promise<void>;
+  /** 可选：获取该日期的生成锁；返回 null 表示已有任务在跑（抛 DailyReportInProgressError）。 */
+  acquireLock?: (sourceDate: string) => Promise<(() => Promise<void>) | null>;
   onEvent?: (event: DailyReportJobEvent) => void;
 }
 
@@ -63,6 +73,13 @@ export async function runDailyReportJob(
       console.warn('[dailyReportJob] event sink failed', error);
     }
   };
+
+  const releaseLock = deps.acquireLock ? await deps.acquireLock(sourceDate) : null;
+  if (deps.acquireLock && !releaseLock) {
+    const inProgress = new DailyReportInProgressError();
+    emitEvent({ event: 'fail', data: { code: 'CONFLICT', message: inProgress.message } });
+    throw inProgress;
+  }
 
   const emitProgress = (progress: DailyReportProgress) => {
     emitEvent({ event: 'progress', data: progress });
@@ -142,5 +159,7 @@ export async function runDailyReportJob(
       data: { code, message },
     });
     throw error;
+  } finally {
+    if (releaseLock) await releaseLock();
   }
 }

@@ -283,7 +283,7 @@ describe('POST /api/publish/wechat', () => {
 
     await expect(response.json()).resolves.toEqual({
       error: {
-        code: 'VALIDATION_ERROR',
+        code: 'CONFLICT',
         message: '该文章正在发布中，请稍后再试',
       },
     });

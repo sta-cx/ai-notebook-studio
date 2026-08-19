@@ -1,9 +1,60 @@
-import { query } from './client';
+import { getPool, query } from './client';
 import type {
   DailyReportRunProgressStep,
   DailyReportRunRow,
   DailyReportRunStatus,
 } from './types';
+
+// 日报按「日期」加会话级咨询锁，防止同一天的并发/重复触发各跑一遍完整管线并各插一条重复文章。
+const DAILY_REPORT_LOCK_NAMESPACE = BigInt(0x41494e44); // 'AIND'
+const ADVISORY_LOCK_KEYSPACE = BigInt(4_294_967_296);
+
+function dailyReportLockKey(sourceDate: string): string {
+  // 把日期哈希成 32 位，与命名空间组成 64 位 bigint 锁键（与 wechat 发布锁同构）。
+  let hash = 0;
+  for (let i = 0; i < sourceDate.length; i++) {
+    hash = (Math.imul(31, hash) + sourceDate.charCodeAt(i)) | 0;
+  }
+  return (DAILY_REPORT_LOCK_NAMESPACE * ADVISORY_LOCK_KEYSPACE + BigInt(hash >>> 0)).toString();
+}
+
+/**
+ * 尝试获取某天日报的生成锁。拿到返回释放函数；已被占用返回 null（调用方应报冲突）。
+ * 锁绑定在一条独占连接的会话上，释放时归还连接。
+ */
+export async function tryAcquireDailyReportLock(
+  sourceDate: string,
+): Promise<(() => Promise<void>) | null> {
+  const client = await getPool().connect();
+  const key = dailyReportLockKey(sourceDate);
+  let locked = false;
+  try {
+    const result = await client.query<{ locked: boolean }>(
+      'SELECT pg_try_advisory_lock($1::bigint) AS locked',
+      [key],
+    );
+    locked = result.rows[0]?.locked === true;
+    if (!locked) {
+      client.release();
+      return null;
+    }
+  } catch (err) {
+    client.release();
+    throw err;
+  }
+
+  return async () => {
+    if (!locked) return;
+    locked = false;
+    try {
+      await client.query('SELECT pg_advisory_unlock($1::bigint)', [key]);
+    } catch (err) {
+      console.warn('[dailyReport] 释放生成锁失败：', err);
+    } finally {
+      client.release(true); // 归还时丢弃连接，避免解锁失败时把仍持锁的连接放回池
+    }
+  };
+}
 
 const SELECT_COLUMNS = `
   id,

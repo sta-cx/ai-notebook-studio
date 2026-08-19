@@ -15,6 +15,10 @@ const DEFAULT_INTRO = [
 
 const DEFAULT_END = ':::end[关注「学习AI笔记本」，每天获取 AI 最新资讯 📚]';
 
+// 与 checklist.ts 的 hard 校验保持一致：intro 需完整块、end 需带非空 caption。
+const VALID_INTRO = /:::intro\b[\s\S]*?\n:::(?:\s|$)/;
+const VALID_END = /^:::end\[[^\n]+]\s*$/;
+
 export interface DailyReportRepairResult {
   content: string;
   dateLabel: string;
@@ -65,13 +69,17 @@ export function repairDailyReportStructure(
     .replace(/^#\s+.*(?:AI.*(?:日报|快讯)|(?:日报|快讯).*AI).*$(?:\n)?/gim, '')
     .trim();
 
+  // 复用捕获到的标记「仅当它本身通过 checklist 校验」；否则用默认值。
+  // 否则一个畸形但存在的标记（如无 caption 的 :::end）会被原样带入，修复后仍不过校验而抛错。
   const introMatch = working.match(/:::intro\b[\s\S]*?\n:::/i);
-  const intro = introMatch?.[0].trim() || DEFAULT_INTRO;
+  const introCandidate = introMatch?.[0].trim();
+  const intro = introCandidate && VALID_INTRO.test(introCandidate) ? introCandidate : DEFAULT_INTRO;
   if (introMatch) working = working.replace(introMatch[0], '');
   working = working.replace(/^:::intro\b.*$/gim, '');
 
   const endMatches = [...working.matchAll(/^:::end(?:\[[^\n]*\])?.*$/gim)];
-  const end = endMatches[0]?.[0].trim() || DEFAULT_END;
+  const endCandidate = endMatches[0]?.[0].trim();
+  const end = endCandidate && VALID_END.test(endCandidate) ? endCandidate : DEFAULT_END;
   working = working.replace(/^:::end(?:\[[^\n]*\])?.*$/gim, '');
 
   const buckets = new Map<string, string[]>();

@@ -194,7 +194,7 @@ export async function POST(req: Request) {
         errorMessage: PUBLISH_IN_PROGRESS_MESSAGE,
         metadata: preflightMetadata(preflight),
       });
-      return fail('VALIDATION_ERROR', PUBLISH_IN_PROGRESS_MESSAGE, 409);
+      return fail('CONFLICT', PUBLISH_IN_PROGRESS_MESSAGE, 409);
     }
 
     currentStage = 'wechat_publisher';

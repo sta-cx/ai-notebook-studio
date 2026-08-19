@@ -125,6 +125,17 @@ export default function ArticleDetailPage() {
             disabled={publishBusy || imageBusy}
             onBusyChange={setQualityBusy}
             onReviewUpdated={() => setQualityRefreshKey((current) => current + 1)}
+            onArticleUpdated={(updated) => {
+              setArticle(updated);
+              setEditorDirty(false);
+              setQualityRefreshKey((current) => current + 1);
+            }}
+            onManualEdit={() => {
+              setEditorFocusRequest((current) => ({
+                id: (current?.id ?? 0) + 1,
+                field: 'content',
+              }));
+            }}
           />
           <WechatPublishControl
             articleId={article.id}

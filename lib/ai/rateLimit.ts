@@ -92,12 +92,20 @@ function readPositiveInt(raw: string | undefined, fallback: number): number {
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
 }
 
+/** 与 readPositiveInt 类似，但接受 0（用于可关闭的间隔节流）；负数/非数字回退。 */
+function readNonNegativeInt(raw: string | undefined, fallback: number): number {
+  if (raw == null || raw === '') return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : fallback;
+}
+
 /** 进程级共享闸门（可由 env 调整）。 */
 export function getSharedRateLimiter(): RateLimiter {
   if (!shared) {
     shared = new RateLimiter({
       maxConcurrent: readPositiveInt(process.env.AI_MAX_CONCURRENT, 1),
-      minIntervalMs: readPositiveInt(process.env.AI_MIN_INTERVAL_MS, 1200),
+      // 允许 AI_MIN_INTERVAL_MS=0 关闭最小间隔（RateLimiter 本身支持 0）。
+      minIntervalMs: readNonNegativeInt(process.env.AI_MIN_INTERVAL_MS, 1200),
     });
   }
   return shared;

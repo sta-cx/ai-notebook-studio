@@ -53,9 +53,12 @@ export class ClaudeProvider implements AiProvider {
         code: 'auth',
       });
     }
-    // 只传一种鉴权，避免 SDK 同时发两个 header 被拒。
+    // 只传一种鉴权，避免 SDK 同时发两个 header 被拒。必须把未用的那种显式置 null：
+    // SDK 构造器在字段为 undefined 时会回落到 env（ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN），
+    // 继承自 Claude Code 会话的残留变量会导致同时发 x-api-key + Authorization，被严格网关拒。
     this.client = new Anthropic({
-      ...(apiKey ? { apiKey } : { authToken }),
+      apiKey: apiKey ? apiKey : null,
+      authToken: apiKey ? null : authToken,
       ...(config.baseUrl ? { baseURL: config.baseUrl } : {}),
     });
     this.clientFp = fp;

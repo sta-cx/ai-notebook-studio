@@ -4,7 +4,7 @@ import { DeepResearchAgent, type ResearchedNews } from './deepResearch';
 import { applyRuleBasedHumanizer, humanizeChineseMarkdown } from './humanizer';
 import { AiProvider } from '../ai';
 import { listRecentDailyReportContents } from '../db/articles';
-import { jaccardSimilarity } from '../utils/dedupe';
+import { titlesNearDuplicate } from '../utils/dedupe';
 import { repairDailyReportStructure } from '../publish/dailyReportRepair';
 import {
   countSourceImagesInMarkdown,
@@ -320,7 +320,7 @@ ${newsList}
         const u = this.normUrl(c.url);
         if (u && historyUrls.has(u)) return false;
         for (const ht of historyTitles) {
-          if (jaccardSimilarity(c.title, ht) > 0.7) return false;
+          if (titlesNearDuplicate(c.title, ht, 0.7)) return false;
         }
         return true;
       });

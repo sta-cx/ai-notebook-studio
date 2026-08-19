@@ -28,4 +28,18 @@ describe('parseSummaryScore', () => {
     expect(r.score).toBe(0);
     expect(r.summary).toContain('not json');
   });
+
+  it('parses json followed by trailing prose containing braces', () => {
+    // lastIndexOf('}') 旧实现会落到说明文字的括号上，导致解析失败并回退。
+    expect(
+      parseSummaryScore('{"summary":"s","score":60}\n\n说明：以上为 JSON 输出 {仅供参考}'),
+    ).toEqual({ summary: 's', score: 60 });
+  });
+
+  it('parses json whose string values contain braces', () => {
+    expect(parseSummaryScore('{"summary":"含 { 和 } 的摘要","score":40}')).toEqual({
+      summary: '含 { 和 } 的摘要',
+      score: 40,
+    });
+  });
 });

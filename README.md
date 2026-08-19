@@ -39,7 +39,7 @@ AI Notebook Studio 是一个面向 AI 内容创作者与小型内容团队的自
 2. 打开 `热点中心`，从 AIhot 和 RSS 拉取并筛选值得跟进的选题。
 3. 从热点生成文章草稿；系统会保留证据并自动运行事实审校。
 4. 在 `内容库` 处理审校风险、改写、导出或收藏文章。
-5. 如果需要自动化采集，可以额外运行 cron worker。
+5. 应用运行时会自动采集热点；也可以随时在热点中心手动触发。
 
 ## 适合谁使用
 
@@ -113,7 +113,7 @@ npm run dev
 | `ANTHROPIC_AUTH_TOKEN` | 文本生成 | 与 `ANTHROPIC_BASE_URL` 搭配使用的 Bearer Token |
 | `AI_MODEL` | 文本生成 | 用于生成与改写的模型 ID |
 | `AIHOT_API_BASE` | 热点采集 | AIhot 数据源基地址 |
-| `CRON_SCHEDULE` | 后台采集 | `npm run cron` 使用的 cron 表达式 |
+| `CRON_SCHEDULE` | 后台采集 | 应用内定时采集使用的 cron 表达式 |
 | `GPT_IMAGE_API_KEY` | 封面生成 | OpenAI 兼容图片接口的可选 API Key |
 | `GPT_IMAGE_ENDPOINT` | 封面生成 | 默认为兼容 `/images/generations` 的接口地址 |
 | `GPT_IMAGE_MODEL` | 封面生成 | 图片模型 ID |
@@ -154,7 +154,7 @@ npm run dev
 
 - PostgreSQL 放在私有网络或托管数据库服务中
 - Next.js 应用作为长期运行的 Node.js 进程部署
-- 如果需要定时采集，单独运行 `npm run cron`
+- 热点采集器随 Next.js 应用启动，无需额外运行 worker
 - 用 Nginx、Caddy、Tailscale、Cloudflare Access 等带认证能力的反向代理对外暴露
 - 敏感信息通过环境变量或专门的 Secret Manager 管理
 - 数据库不要直接暴露到公网
@@ -180,11 +180,7 @@ npm run build
 npm start
 ```
 
-后台定时采集进程：
-
-```bash
-npm run cron
-```
+应用启动时会立即采集一次热点，之后按设置页或 `CRON_SCHEDULE` 中的计划执行。只有应用进程保持运行时，定时采集才会执行。`npm run cron` 仅作为兼容的独立 worker 入口保留，正常部署不要与应用内调度器同时启动。
 
 当前构建流程不会再依赖拉取 Google Fonts，应用已改为使用本地系统字体栈。
 
@@ -206,7 +202,6 @@ npm run lint
 npm test
 npm run test:integration
 npm run build
-npm run cron
 ```
 
 `npm run test:integration` 需要显式设置 `RUN_INTEGRATION_TESTS=1`，并要求相关本地服务和凭证已经可用。
@@ -218,7 +213,7 @@ CI 配置位于 [`.github/workflows/ci.yml`](./.github/workflows/ci.yml)。
 ```text
 app/                     Next.js 路由
 components/              UI 与编辑工作流组件
-scripts/                 数据库初始化、迁移、cron worker
+scripts/                 数据库初始化、迁移、兼容 cron worker
 docs/wechat-publish-guide.md
 03-Database.sql          基础数据库 schema
 prompts/                 写作、改写与风格训练提示词

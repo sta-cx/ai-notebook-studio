@@ -38,7 +38,7 @@ Configure feeds, AI gateways, scheduling, image generation, and WeChat-related o
 2. Visit `热点中心` to collect and review stories from AIhot and RSS.
 3. Generate a draft from a topic and save it into `内容库`.
 4. Rewrite, export, favorite, or prepare a WeChat-ready version.
-5. Run scheduled collection with the cron worker if you want background automation.
+5. The app collects topics automatically while it is running; manual collection remains available in `热点中心`.
 
 ## Who This Is For
 
@@ -112,7 +112,7 @@ Copy `.env.example` to `.env.local` and fill only the values you need.
 | `ANTHROPIC_AUTH_TOKEN` | Text generation | Bearer token used with `ANTHROPIC_BASE_URL` |
 | `AI_MODEL` | Text generation | Model ID used for draft generation and rewrites |
 | `AIHOT_API_BASE` | Topic collection | Base URL for the AIhot source |
-| `CRON_SCHEDULE` | Background collection | Cron expression used by `npm run cron` |
+| `CRON_SCHEDULE` | Background collection | Cron expression used by the in-app scheduler |
 | `GPT_IMAGE_API_KEY` | Cover generation | Optional key for an OpenAI-compatible image API |
 | `GPT_IMAGE_ENDPOINT` | Cover generation | Defaults to an `/images/generations`-compatible endpoint |
 | `GPT_IMAGE_MODEL` | Cover generation | Image model ID |
@@ -153,7 +153,7 @@ Recommended production shape:
 
 - run PostgreSQL in a private network or managed service
 - run the Next.js app as a long-lived Node.js process
-- run `npm run cron` separately if you want scheduled collection
+- let the topic scheduler start with the Next.js app; no separate worker is required
 - place the app behind Nginx, Caddy, Tailscale, Cloudflare Access, or another authenticated reverse proxy
 - store secrets in environment variables or a secret manager
 - keep the database inaccessible from the public internet
@@ -178,11 +178,7 @@ npm run build
 npm start
 ```
 
-Background worker:
-
-```bash
-npm run cron
-```
+The app collects once at startup, then follows the schedule configured in Settings or `CRON_SCHEDULE`. Scheduled collection only runs while the app process is alive. `npm run cron` remains available as a compatibility entrypoint for a standalone worker, but it should not normally run alongside the in-app scheduler.
 
 Builds do not depend on fetching Google Fonts. The app uses a local system font stack.
 
@@ -204,7 +200,6 @@ npm run lint
 npm test
 npm run test:integration
 npm run build
-npm run cron
 ```
 
 `npm run test:integration` is gated by `RUN_INTEGRATION_TESTS=1` and expects the relevant local services and credentials to be available.
@@ -216,7 +211,7 @@ CI lives in [`.github/workflows/ci.yml`](./.github/workflows/ci.yml).
 ```text
 app/                     Next.js routes
 components/              UI and editor workflow components
-scripts/                 database bootstrap, migrations, cron worker
+scripts/                 database bootstrap, migrations, compatibility cron worker
 docs/wechat-publish-guide.md
 03-Database.sql          base schema
 prompts/                 writing, rewriting, and style training prompts
