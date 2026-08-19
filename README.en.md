@@ -192,6 +192,10 @@ WeChat publishing is optional. It requires:
 
 The publish flow performs preflight checks and records failures in `publish_history`. The formatter remains external to this repository on purpose, so you can keep your own local publishing toolchain private.
 
+## How It Is Built
+
+This project is a vibe coding experiment: the author is a Java backend engineer and does not hand-write or maintain the TypeScript in this repository. Development runs end to end through Claude Code on a GLM Coding Plan — specs are written before implementation, and every commit lands only with a green test suite. Iterations since August 2026 are driven by GLM-5.3. Choosing a single-language Next.js stack over the author's more familiar Spring Boot follows the same reasoning: pick what the AI writes most reliably.
+
 ## Development And Quality
 
 ```bash
